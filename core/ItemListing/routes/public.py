@@ -1,5 +1,6 @@
 from flask import render_template, request, flash, redirect, url_for
-from sqlalchemy import or_
+from sqlalchemy import or_, func
+from core.Configuration.models.tag import Tag
 from collections import Counter
 from json import loads
 from typing import List
@@ -101,45 +102,76 @@ def AllCrates():
 
 @bp.route('/tags')
 def AllTags():
+    all_tags = Tag.query.order_by(func.lower(Tag.category), func.lower(Tag.name)).all()
+    grouped_tags = {}
     stats = Counter()
+    tag_colors = {}
 
-    rows = Item.query.with_entities(
-        Item.TagPrimary,
-        Item.TagSecondary,
-        Item.TagTertiary,
-        Item.TagQuaternary,
-        Item.TagQuinary,
-        Item.TagSenary,
-        Item.TagSeptenary,
-    ).all()
+    for t in all_tags:
+        cat = t.category or "Miscellaneous"
+        grouped_tags.setdefault(cat, []).append(t.name)
+        stats[t.name] = len(t.items) + len(t.misc_items)
+        tag_colors[t.name] = t.color or "#6c757d"
 
-    for row in rows:
-        for tag in row:
-            if tag:
-                stats[tag] += 1
-    return render_template("ItemListing/public/allTags.html", stats=stats, tags = c.tags)
+    return render_template(
+        "ItemListing/public/allTags.html",
+        stats=stats,
+        tags=grouped_tags,
+        tag_colors=tag_colors,
+    )
+
 
 @bp.route('/tag/<cat>/<tag>')
 def SingleTag(cat, tag):
-    items = None
-    if cat in c.tags:
-        if tag == "all":
+    items = []
+    misc_items = []
+
+    if tag == "all":
+        cat_tags = Tag.query.filter(func.lower(Tag.category) == cat.lower()).all()
+        seen_ids = set()
+        seen_misc_ids = set()
+        for t in cat_tags:
+            for item in t.items:
+                if item.id not in seen_ids:
+                    items.append(item)
+                    seen_ids.add(item.id)
+            for m_item in t.misc_items:
+                if m_item.id not in seen_misc_ids:
+                    misc_items.append(m_item)
+                    seen_misc_ids.add(m_item.id)
+
+        if not items and cat in c.tags:
             items = Item.query.filter(
                 or_(
-                    or_(Item.TagPrimary == x for x in c.tags[cat]), # type: ignore
-                    or_(Item.TagSecondary == x for x in c.tags[cat]), # type: ignore
-                    or_(Item.TagTertiary == x for x in c.tags[cat]), # type: ignore
-                    or_(Item.TagQuaternary == x for x in c.tags[cat]), # type: ignore
-                    or_(Item.TagQuinary == x for x in c.tags[cat]), #type: ignore
-                    or_(Item.TagSenary == x for x in c.tags[cat]), #type: ignore
-                    or_(Item.TagSeptenary == x for x in c.tags[cat]) #type: ignore
+                    or_(Item.TagPrimary == x for x in c.tags[cat]),  # type: ignore
+                    or_(Item.TagSecondary == x for x in c.tags[cat]),  # type: ignore
+                    or_(Item.TagTertiary == x for x in c.tags[cat]),  # type: ignore
+                    or_(Item.TagQuaternary == x for x in c.tags[cat]),  # type: ignore
+                    or_(Item.TagQuinary == x for x in c.tags[cat]),  # type: ignore
+                    or_(Item.TagSenary == x for x in c.tags[cat]),  # type: ignore
+                    or_(Item.TagSeptenary == x for x in c.tags[cat]),  # type: ignore
                 )
             ).order_by(Item.ItemOrder).all()
-        else:
-            items = SingleTagQuery(tag) # type: ignore
-    if cat == 'Misc':
-        items = SingleTagQuery(tag) # type: ignore
-    return render_template("ItemListing/public/genericDisplay.html", Items = noDupes(items) if tag != "Repeat Appearance" else items, Category = cat, Tag = tag) # type: ignore
+        items.sort(key=lambda x: x.ItemOrder or 0)
+        misc_items.sort(key=lambda x: x.ItemOrder or 0)
+    else:
+        db_tag = Tag.query.filter(func.lower(Tag.name) == tag.lower()).first()
+        if db_tag:
+            if db_tag.items:
+                items = sorted(db_tag.items, key=lambda x: x.ItemOrder or 0)
+            if db_tag.misc_items:
+                misc_items = sorted(db_tag.misc_items, key=lambda x: x.ItemOrder or 0)
+        if not items and not misc_items:
+            items = SingleTagQuery(tag)  # type: ignore
+
+    return render_template(
+        "ItemListing/public/genericDisplay.html",
+        Items=noDupes(items) if tag != "Repeat Appearance" else items,
+        MiscItems=misc_items,
+        Category=cat,
+        Tag=tag,
+    )
+
 
 @bp.route('/sets')
 def AllSets():

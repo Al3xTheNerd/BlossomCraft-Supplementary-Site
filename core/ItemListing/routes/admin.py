@@ -12,18 +12,19 @@ from core.ItemListing import bp
 from core.utils import intParser
 from core.Configuration.decorators import has_permission
 from core.Configuration.models import uploadLog, Queue
+from core.Configuration.models.tag import Tag
 from core.ItemListing.models import Crate, Item, Set
 from core.ItemListing.utils import verifyCrate, currentItemsByCrate, currentCrateData
 from core.MiscellaneousItemList.models import MiscellaneousGroup
 from core.extensions import db
 
 
-
 @bp.route('/admin/additem', methods=['POST', 'GET'])
 @bp.route('/admin/additem/<queueID>', methods=['POST', 'GET'])
 @has_permission("view_add_item")
-def AddItem(queueID = None):
+def AddItem(queueID=None):
     formattedCrates = currentCrateData()
+    available_tags = Tag.query.filter(Tag.scope.in_(["both", "crate"])).order_by(func.lower(Tag.name)).all()
     rawData = None
     if queueID:
         queue: Queue = Queue.query.filter(Queue.id == queueID).one()
@@ -32,13 +33,23 @@ def AddItem(queueID = None):
         form = request.form.to_dict()
         newItem = Item()
         newItem.CrateID = form["Crate"]
-        newItem.TagPrimary = form["PrimaryTag"]
-        newItem.TagSecondary = form["SecondaryTag"]
-        newItem.TagTertiary = form["TertiaryTag"]
-        newItem.TagQuaternary = form["QuaternaryTag"]
-        newItem.TagQuinary = form["QuinaryTag"]
-        newItem.TagSenary = form["SenaryTag"]
-        newItem.TagSeptenary = form["SeptenaryTag"]
+        selected_tag_ids = request.form.getlist("tags")
+        selected_tags = Tag.query.filter(Tag.id.in_(selected_tag_ids)).order_by(
+            func.lower(Tag.name)).all() if selected_tag_ids else []
+        newItem.tags = selected_tags
+
+        # Keep legacy TagPrimary..TagSeptenary in sync
+        legacy_names = [t.name for t in selected_tags[:7]] + [""] * (7 - len(selected_tags[:7]))
+        (
+            newItem.TagPrimary,
+            newItem.TagSecondary,
+            newItem.TagTertiary,
+            newItem.TagQuaternary,
+            newItem.TagQuinary,
+            newItem.TagSenary,
+            newItem.TagSeptenary,
+        ) = legacy_names
+
         newItem.WinPercentage = form["WinPercentage"]
         newItem.RarityHuman = form["Rarity"]
         newItem.RarityHTML = form["RarityHTML"]
@@ -49,13 +60,14 @@ def AddItem(queueID = None):
         newItem.ItemHuman = form["HumanData"]
         newItem.ItemHTML = form["HTMLData"]
         newItem.ImageType = None
-        itemTags = set([newItem.TagPrimary, newItem.TagSecondary, newItem.TagTertiary, newItem.TagQuaternary, newItem.TagQuinary, newItem.TagSenary, newItem.TagSeptenary])
+        itemTags = set(t.name for t in selected_tags)
         if len(itemTags.intersection(set(["Pickaxe", "Axe", "Hoe", "Shovel", "Shears"]))) > 0:
             itemNBT = json.loads(newItem.RawData)
             if "components" in itemNBT:
                 if "minecraft:enchantments" in itemNBT["components"]:
                     if "minecraft:efficiency" in itemNBT["components"]["minecraft:enchantments"]:
-                        newItem.EfficiencyLevel = itemNBT["components"]["minecraft:enchantments"]["minecraft:efficiency"]
+                        newItem.EfficiencyLevel = itemNBT["components"]["minecraft:enchantments"][
+                            "minecraft:efficiency"]
                 if "minecraft:attribute_modifiers" in itemNBT["components"]:
                     if "modifiers" in itemNBT["components"]["minecraft:attribute_modifiers"]:
                         for modifier in itemNBT["components"]["minecraft:attribute_modifiers"]["modifiers"]:
@@ -69,28 +81,34 @@ def AddItem(queueID = None):
             db.session.add(newItem)
             db.session.commit()
             uploadLog(current_user, "Item", f"{newItem.ItemName} added to db.", newItem.ItemOrder)
-            
+
             if queueID:
                 queue: Queue = Queue.query.filter(Queue.id == queueID).one()
                 if platform == "win32":
                     oldLoc = Path(f"core/_Shared/static/images/Queue/{queue.id}.{queue.Extension}")
                     newLoc = Path(f"core/_Shared/static/images/Icons/{newItem.id}.{queue.Extension}")
                 else:
-                    oldLoc = Path(f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Queue/{queue.id}.{queue.Extension}")
-                    newLoc = Path(f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Icons/{newItem.id}.{queue.Extension}")
+                    oldLoc = Path(
+                        f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Queue/{queue.id}.{queue.Extension}")
+                    newLoc = Path(
+                        f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Icons/{newItem.id}.{queue.Extension}")
                 newItem.ImageType = queue.Extension
                 db.session.delete(queue)
                 oldLoc.rename(newLoc)
                 db.session.commit()
-            
-            flash(f"{newItem.ItemNameHTML} added to {formattedCrates[int(newItem.CrateID)]['CrateName']} ({Item.query.filter(Item.CrateID == newItem.CrateID).count()})", "dark") # type: ignore
+
+            flash(
+                f"{newItem.ItemNameHTML} added to {formattedCrates[int(newItem.CrateID)]['CrateName']} ({Item.query.filter(Item.CrateID == newItem.CrateID).count()})",
+                "dark")  # type: ignore
             if queueID: return redirect(url_for("Configuration.ViewQueue"))
         except Exception as e:
             flash(f"Someting went wrong ({e})", "dark")
-    return render_template("ItemListing/admin/addItem.html", 
-                           validTags = config.validTags,
-                           currentCrates = formattedCrates,
-                           rawData = rawData)
+    return render_template("ItemListing/admin/addItem.html",
+                           validTags=config.validTags,
+                           availableTags=available_tags,
+                           currentCrates=formattedCrates,
+                           rawData=rawData)
+
 
 @bp.route('/admin/itemlist', methods=['POST', 'GET']) # type: ignore
 @has_permission("view_item_list")
@@ -125,29 +143,28 @@ def ItemOrder():
 
     return render_template('ItemListing/admin/itemOrder.html', currentItems = items)
 
-@bp.route('/admin/manageitem/<itemID>', methods=['GET', 'POST']) # type: ignore
+
+@bp.route('/admin/manageitem/<itemID>', methods=['GET', 'POST'])  # type: ignore
 @has_permission("view_edit_item")
 def ManageItem(itemID):
     formattedCrates = currentCrateData()
     currentMiscGroups = MiscellaneousGroup.query.order_by(MiscellaneousGroup.GroupOrder.desc()).all()
-    item: Item = Item.query.filter_by(id = itemID).one()
+    available_tags = Tag.query.filter(Tag.scope.in_(["both", "crate"])).order_by(func.lower(Tag.name)).all()
+    item: Item = Item.query.filter_by(id=itemID).one()
     if not item:
         flash("Could Not Find Item.", "warning")
         return redirect(url_for("ItemListing.ItemList"))
     else:
         if request.method == 'POST':
             if "FileForm" in request.form.to_dict():
-                # check if the post request has the file part
                 if 'file' not in request.files:
                     flash('No file part')
                     return redirect(request.url)
                 file = request.files['file']
-                # If the user does not select a file, the browser submits an
-                # empty file without a filename.
                 if file.filename == '':
                     flash('No selected file')
                     return redirect(request.url)
-                
+
                 if file and file.filename:
                     if file.filename.endswith(".png"):
                         filename = f"{itemID}.png"
@@ -162,7 +179,7 @@ def ManageItem(itemID):
                             loc = f"core/_Shared/static/images/Icons/"
                         else:
                             loc = f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Icons/"
-                        
+
                         db.session.commit()
                         file.save(os.path.join(loc, filename))
                     uploadLog(current_user, "Item", "icon image uploaded.", itemID)
@@ -170,51 +187,70 @@ def ManageItem(itemID):
             else:
                 if isinstance(item, Item):
                     old = item.to_dict("*")
+                    old_tags = sorted([t.name for t in item.tags])
                     item.CrateID = request.form.get("Crate", item.CrateID)
-                    item.TagPrimary = request.form.get("PrimaryTag", item.TagPrimary)
-                    item.TagSecondary = request.form.get("SecondaryTag", item.TagSecondary)
-                    item.TagTertiary = request.form.get("TertiaryTag", item.TagTertiary)
-                    item.TagQuaternary = request.form.get("QuaternaryTag", item.TagQuaternary)
-                    item.TagQuinary = request.form.get("QuinaryTag", item.TagQuinary)
-                    item.TagSenary = request.form.get("SenaryTag", item.TagSenary)
-                    item.TagSeptenary = request.form.get("SeptenaryTag", item.TagSeptenary)
+
+                    if current_user.has_permission("edit_item_tags"):
+                        selected_tag_ids = request.form.getlist("tags")
+                        selected_tags = Tag.query.filter(Tag.id.in_(selected_tag_ids)).order_by(
+                            func.lower(Tag.name)).all() if selected_tag_ids else []
+                        item.tags = selected_tags
+
+                        # Keep legacy TagPrimary..TagSeptenary in sync
+                        legacy_names = [t.name for t in selected_tags[:7]] + [""] * (7 - len(selected_tags[:7]))
+                        (
+                            item.TagPrimary,
+                            item.TagSecondary,
+                            item.TagTertiary,
+                            item.TagQuaternary,
+                            item.TagQuinary,
+                            item.TagSenary,
+                            item.TagSeptenary,
+                        ) = legacy_names
+
                     item.WinPercentage = request.form.get("WinPercentage", item.WinPercentage)
                     item.RarityHuman = request.form.get("Rarity", item.RarityHuman)
                     item.RarityHTML = request.form.get("RarityHTML", item.RarityHTML)
                     item.Notes = request.form.get("Notes", item.Notes)
                     item.ItemName = request.form.get("ItemName", item.ItemName)
                     item.ItemNameHTML = request.form.get("ItemNameHTML", item.ItemNameHTML)
-                    
+
                     item.RawData = request.form.get("RawData", item.RawData)
                     item.ItemHuman = request.form.get("HumanData", item.ItemHuman)
                     item.ItemHTML = request.form.get("HTMLData", item.ItemHTML)
-                    
+
                     if request.form.get("Submerged", item.SubmergedMiningSpeedAttribute) == "None":
                         item.SubmergedMiningSpeedAttribute = None
                     else:
-                        item.SubmergedMiningSpeedAttribute = float(request.form.get("Submerged", item.SubmergedMiningSpeedAttribute))
-                        
+                        item.SubmergedMiningSpeedAttribute = float(
+                            request.form.get("Submerged", item.SubmergedMiningSpeedAttribute))
+
                     if request.form.get("Efficiency", item.EfficiencyLevel) == "None":
                         item.EfficiencyLevel = None
                     else:
                         item.EfficiencyLevel = int(request.form.get("Efficiency", item.EfficiencyLevel))
-                    
-                    
-                    
+
                     item.ConnectedItems = request.form.get("ConnectedItems", item.ConnectedItems)
                     new = item.to_dict("*")
+                    new_tags = sorted([t.name for t in item.tags])
                     db.session.commit()
                     for key in old.keys():
                         if old[key] != new[key]:
-                            uploadLog(current_user, "Item", f"{item.ItemName} | {key} | '{old[key]}'-->'{new[key]}'.", item.id)
-                        
+                            uploadLog(current_user, "Item", f"{item.ItemName} | {key} | '{old[key]}'-->'{new[key]}'.",
+                                      item.id)
+                    if old_tags != new_tags:
+                        uploadLog(current_user, "Item", f"{item.ItemName} | tags | '{old_tags}'-->'{new_tags}'.",
+                                  item.id)
+
                     flash(f"{item.ItemNameHTML} updated successfully!", "dark")
-    return render_template("ItemListing/admin/manageItem.html", 
-                           item = item,
-                           validTags = config.validTags,
-                           currentCrates = formattedCrates,
-                           currentMiscGroups = currentMiscGroups)
-        
+    return render_template("ItemListing/admin/manageItem.html",
+                           item=item,
+                           validTags=config.validTags,
+                           availableTags=available_tags,
+                           currentCrates=formattedCrates,
+                           currentMiscGroups=currentMiscGroups)
+
+
 @bp.route('/admin/deleteitem/<itemID>', methods=['GET', 'POST']) # type: ignore
 @has_permission("delete_item")
 def DeleteItem(itemID):

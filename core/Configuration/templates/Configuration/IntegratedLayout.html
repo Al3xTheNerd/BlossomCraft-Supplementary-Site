@@ -41,11 +41,12 @@
                         aria-current="page" href="{{ url_for('Configuration.ManageUsers') }}">Manage Users</a></li>
                 {% endif %}
                 {% for loc, name, permission in [
-                ('Configuration.ViewQueue', "View Queue", "view_queue")
+                ('Configuration.ViewQueue', "View Queue", "view_queue"),
+                ('Configuration.ManageTags', "Manage Tags", "view_manage_tags")
                 ] %}
                 {% if current_user.has_permission(permission) %}
                 <li class="nav-item"><a class="nav-link{% if request.path == url_for(loc) %} active{%endif%}"
-                        aria-current="page" href="{{ url_for(loc) }}">{{name}}</a></li>
+                                        aria-current="page" href="{{ url_for(loc) }}">{{name}}</a></li>
                 {% endif %}
                 {% endfor %}
             </ul>
