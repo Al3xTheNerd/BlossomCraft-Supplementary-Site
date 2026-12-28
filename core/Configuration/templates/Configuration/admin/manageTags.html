@@ -85,12 +85,9 @@
                             <td>
                                 <select name="scope" form="tag-form-{{ tag.id }}" aria-label="Tag scope"
                                         class="form-select form-select-sm bg-secondary text-white border-0">
-                                    <option value="both" {% if tag.scope==
-                                    'both' %}selected{% endif %}>Both</option>
-                                    <option value="crate" {% if tag.scope==
-                                    'crate' %}selected{% endif %}>Crates</option>
-                                    <option value="misc" {% if tag.scope==
-                                    'misc' %}selected{% endif %}>Misc</option>
+                                    <option value="both" {% if tag.scope=='both' %}selected{% endif %}>Both</option>
+                                    <option value="crate" {% if tag.scope=='crate' %}selected{% endif %}>Crates</option>
+                                    <option value="misc" {% if tag.scope=='misc' %}selected{% endif %}>Misc</option>
                                 </select>
                             </td>
                             <td><input type="color" name="color" form="tag-form-{{ tag.id }}" value="{{ tag.color }}"
@@ -104,7 +101,7 @@
                                 </button>
                                 <button type="submit" form="tag-form-{{ tag.id }}" name="action" value="delete"
                                         class="btn btn-sm btn-danger"
-                                        onclick="return confirm('Delete tag {{ tag.name }}?')">Delete
+                                        onclick="return confirm('Delete tag {{ tag.name | e }}?')">Delete
                                 </button>
                             </td>
                         </tr>

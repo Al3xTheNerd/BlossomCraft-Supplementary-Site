@@ -10,7 +10,7 @@ from pathlib import Path
 from core.MiscellaneousItemList import bp
 from core.Configuration.decorators import has_permission
 from core.Configuration.models import uploadLog, Queue
-from core.Configuration.models.tag import Tag
+from core.Configuration.models.tag import Tag, sync_entity_tags
 from core.utils import intParser
 from core.extensions import db
 from core.MiscellaneousItemList.models import MiscellaneousItem, MiscellaneousGroup
@@ -40,13 +40,19 @@ def AddMiscItem(queueID=None):
         newItem.ItemHTML = form["HTMLData"]
         newItem.ImageType = None
         selected_tag_ids = request.form.getlist("tags")
-        newItem.tags = Tag.query.filter(Tag.id.in_(selected_tag_ids)).all() if selected_tag_ids else []
+        selected_tags = (
+            Tag.query.filter(Tag.id.in_(selected_tag_ids)).order_by(func.lower(Tag.name)).all()
+            if selected_tag_ids
+            else []
+        )
         try:
             newItem.ItemOrder = (db.session.query(func.max(MiscellaneousItem.ItemOrder)).scalar() + 1)
-        except:
+        except Exception:
             newItem.ItemOrder = 1
         try:
             db.session.add(newItem)
+            db.session.flush()
+            sync_entity_tags(newItem, selected_tags, scope="misc")
             db.session.commit()
             uploadLog(current_user, "Misc Item", f"{newItem.ItemName} added to db.", newItem.ItemOrder)
 
@@ -70,6 +76,7 @@ def AddMiscItem(queueID=None):
                 "dark")  # type: ignore
             if queueID: return redirect(url_for("Configuration.ViewQueue"))
         except Exception as e:
+            db.session.rollback()
             flash(f"Someting went wrong ({e})", "dark")
     return render_template("MiscellaneousItemList/admin/addItem.html",
                            currentGroups=formattedGroups,
@@ -142,76 +149,82 @@ def MiscGroupOrder():
 def ManageMiscItem(itemID):
     formattedGroups = currentGroupData()
     available_tags = Tag.query.filter(Tag.scope.in_(["both", "misc"])).order_by(func.lower(Tag.name)).all()
-    item: MiscellaneousItem = MiscellaneousItem.query.filter_by(id=itemID).one()
-    item.RawData = request.form.get("RawData", item.RawData)
-    item.ItemHuman = request.form.get("HumanData", item.ItemHuman)
-    item.ItemHTML = request.form.get("HTMLData", item.ItemHTML)
+    item: MiscellaneousItem | None = MiscellaneousItem.query.filter_by(id=itemID).first()
     if not item:
         flash("Could Not Find Item.", "warning")
         return redirect(url_for("MiscellaneousItemList.MiscItemList"))
-    else:
-        if request.method == 'POST':
-            if "FileForm" in request.form.to_dict():
-                # check if the post request has the file part
-                if 'file' not in request.files:
-                    flash('No file part')
-                    return redirect(request.url)
-                file = request.files['file']
-                # If the user does not select a file, the browser submits an
-                # empty file without a filename.
-                if file.filename == '':
-                    flash('No selected file')
-                    return redirect(request.url)
 
-                if file and file.filename:
-                    if file.filename.endswith(".png"):
-                        filename = f"{itemID}.png"
-                        item.ImageType = "png"
-                    elif file.filename.endswith(".gif"):
-                        filename = f"{itemID}.gif"
-                        item.ImageType = "gif"
+    if request.method == 'POST':
+        if "FileForm" in request.form.to_dict():
+            if 'file' not in request.files:
+                flash('No file part')
+                return redirect(request.url)
+            file = request.files['file']
+            if file.filename == '':
+                flash('No selected file')
+                return redirect(request.url)
+
+            if file and file.filename:
+                if file.filename.endswith(".png"):
+                    filename = f"{itemID}.png"
+                    item.ImageType = "png"
+                elif file.filename.endswith(".gif"):
+                    filename = f"{itemID}.gif"
+                    item.ImageType = "gif"
+                else:
+                    filename = None
+                if filename:
+                    if platform == "win32":
+                        loc = "core/_Shared/static/images/Misc_Icons/"
                     else:
-                        filename = None
-                    if filename:
-                        if platform == "win32":
-                            loc = f"core/_Shared/static/images/Misc_Icons/"
-                        else:
-                            loc = f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Misc_Icons/"
+                        loc = "/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Misc_Icons/"
 
-                        db.session.commit()
-                        file.save(os.path.join(loc, filename))
-                        uploadLog(current_user, "Misc Item", "icon image uploaded.", itemID)
-                        flash("Image saved successfully.")
-            else:
-                old = item.to_dict("*")
-                old_tags = sorted([t.name for t in item.tags])
-                item.GroupID = request.form.get("Group", item.GroupID)
-                item.Notes = request.form.get("Notes", item.Notes)
-                item.ItemName = request.form.get("ItemName", item.ItemName)
-                selected_tag_ids = request.form.getlist("tags")
-                item.tags = Tag.query.filter(Tag.id.in_(selected_tag_ids)).all() if selected_tag_ids else []
-                new = item.to_dict("*")
-                new_tags = sorted([t.name for t in item.tags])
-                db.session.commit()
-                for key in old.keys():
-                    if old[key] != new[key]:
-                        uploadLog(current_user, "Misc Item", f"{item.ItemName} | {key} | '{old[key]}'-->'{new[key]}'.",
-                                  item.id)
-                if old_tags != new_tags:
-                    uploadLog(current_user, "Misc Item", f"{item.ItemName} | tags | '{old_tags}'-->'{new_tags}'.",
+                    db.session.commit()
+                    file.save(os.path.join(loc, filename))
+                    uploadLog(current_user, "Misc Item", "icon image uploaded.", itemID)
+                    flash("Image saved successfully.")
+        else:
+            old = item.to_dict("*")
+            old_tags = sorted([t.name for t in item.tags])
+            item.GroupID = request.form.get("Group", item.GroupID)
+            item.Notes = request.form.get("Notes", item.Notes)
+            item.ItemName = request.form.get("ItemName", item.ItemName)
+            item.RawData = request.form.get("RawData", item.RawData)
+            item.ItemHuman = request.form.get("HumanData", item.ItemHuman)
+            item.ItemHTML = request.form.get("HTMLData", item.ItemHTML)
+
+            selected_tag_ids = request.form.getlist("tags")
+            selected_tags = (
+                Tag.query.filter(Tag.id.in_(selected_tag_ids)).order_by(func.lower(Tag.name)).all()
+                if selected_tag_ids
+                else []
+            )
+            sync_entity_tags(item, selected_tags, scope="misc")
+
+            new = item.to_dict("*")
+            new_tags = sorted([t.name for t in item.tags])
+            db.session.commit()
+            for key in old.keys():
+                if old[key] != new[key]:
+                    uploadLog(current_user, "Misc Item", f"{item.ItemName} | {key} | '{old[key]}'-->'{new[key]}'.",
                               item.id)
+            if old_tags != new_tags:
+                uploadLog(current_user, "Misc Item", f"{item.ItemName} | tags | '{old_tags}'-->'{new_tags}'.", item.id)
 
-                flash(f"{item.ItemNameHTML} updated successfully!", "dark")
-    return render_template("MiscellaneousItemList/admin/manageItem.html",
-                           item=item,
-                           currentGroups=formattedGroups,
-                           availableTags=available_tags)
+            flash(f"{item.ItemNameHTML} updated successfully!", "dark")
+
+    return render_template(
+        "MiscellaneousItemList/admin/manageItem.html",
+        item=item,
+        currentGroups=formattedGroups,
+        availableTags=available_tags,
+    )
 
 
 @bp.route('/admin/deleteitem/<itemID>', methods=['GET', 'POST'])
 @has_permission("delete_misc_item")
 def DeleteMiscItem(itemID):
-    item: MiscellaneousItem = MiscellaneousItem.query.filter_by(id = itemID).one()
+    item: MiscellaneousItem = MiscellaneousItem.query.filter_by(id = itemID).first()
     if not item:
         flash("Could Not Find Item.", "warning")
         return redirect(url_for("MiscellaneousItemList.MiscItemList"))

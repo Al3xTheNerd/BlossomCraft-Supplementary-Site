@@ -1,6 +1,6 @@
 from flask import render_template, request, flash, redirect, url_for
 from sqlalchemy import or_, func
-from core.Configuration.models.tag import Tag
+from core.Configuration.models.tag import Tag, item_tags
 from collections import Counter
 from json import loads
 from typing import List
@@ -9,6 +9,7 @@ from core.ItemListing import bp
 from core.ItemListing.models import Item, Crate
 from core.ItemListing.models import Set as ItemSets
 from core.ItemListing.utils import getTermFilters, TagCols, SingleTagQuery, noDupes, currentCrateData
+from core.MiscellaneousItemList.models import MiscellaneousItem, MiscellaneousGroup
 
 from core.MiscellaneousItemList.models import MiscellaneousGroup
 from core.config import server_rarity_list
@@ -197,29 +198,55 @@ def SingleSet(setID):
 def Stats():
     stats = Counter()
 
-    rows = Item.query.with_entities(
-        Item.TagPrimary,
-        Item.TagSecondary,
-        Item.TagTertiary,
-        Item.TagQuaternary,
-        Item.TagQuinary,
-        Item.TagSenary,
-        Item.TagSeptenary,
-    ).all()
+    db_tags = Tag.query.order_by(func.lower(Tag.name)).all()
+    if db_tags:
+        for t in db_tags:
+            stats[t.name] = len(t.items)
+    else:
+        rows = Item.query.with_entities(
+            Item.TagPrimary,
+            Item.TagSecondary,
+            Item.TagTertiary,
+            Item.TagQuaternary,
+            Item.TagQuinary,
+            Item.TagSenary,
+            Item.TagSeptenary,
+        ).all()
+        for row in rows:
+            for tag in row:
+                if tag:
+                    stats[tag] += 1
 
-    for row in rows:
-        for tag in row:
-            if tag:
-                stats[tag] += 1
     stats["Crate"] = Crate.query.count()
-    return render_template("ItemListing/public/stats.html", stats = stats, total=Item.query.count())
 
-@bp.route('/search', methods = ['GET', 'POST']) # type: ignore
+    misc_stats = Counter()
+    misc_db_tags = Tag.query.filter(Tag.scope.in_(["both", "misc"])).order_by(func.lower(Tag.name)).all()
+    for t in misc_db_tags:
+        if t.misc_items:
+            misc_stats[t.name] = len(t.misc_items)
+
+    misc_groups = MiscellaneousGroup.query.count()
+    misc_total = MiscellaneousItem.query.count()
+    crate_total = Item.query.count()
+
+    return render_template(
+        "ItemListing/public/stats.html",
+        stats=stats,
+        total=crate_total,
+        misc_stats=misc_stats,
+        misc_total=misc_total,
+        misc_groups=misc_groups,
+        grand_total=crate_total + misc_total,
+    )
+
+
+@bp.route('/search', methods=['GET', 'POST'])  # type: ignore
 def Search():
     formattedCrates = currentCrateData()
     rarityList = server_rarity_list
     items = []
     recentTerm, recentCrate, recentTag, recentTagTwo, recentTagThree, recentRarity = ("", "", "", "", "", "")
+    selected_tags = []
     if request.method == 'POST':
         form = request.form.to_dict()
         conditions = []
@@ -229,15 +256,16 @@ def Search():
         if form["Crate"]:
             recentCrate = form["Crate"]
             conditions.append(Item.CrateID == int(form["Crate"]))
-        if form["Tag"]:
-            recentTag = form["Tag"]
-            conditions.append(or_(col.is_(form["Tag"]) for col in TagCols)) # type: ignore
-        if form["TagTwo"]:
-            recentTagTwo = form["TagTwo"]
-            conditions.append(or_(col.is_(form["TagTwo"]) for col in TagCols)) # type: ignore
-        if form["TagThree"]:
-            recentTagThree = form["TagThree"]
-            conditions.append(or_(col.is_(form["TagThree"]) for col in TagCols)) # type: ignore
+        for field_name, target in (("Tag", "recentTag"), ("TagTwo", "recentTagTwo"), ("TagThree", "recentTagThree")):
+            val = form.get(field_name, "").strip()
+            if val:
+                if target == "recentTag":
+                    recentTag = val
+                elif target == "recentTagTwo":
+                    recentTagTwo = val
+                else:
+                    recentTagThree = val
+                selected_tags.append(val)
         if form["Rarity"]:
             recentRarity = form["Rarity"]
             rarity = ""
@@ -247,20 +275,39 @@ def Search():
             if form["Rarity"] == "0":
                 conditions.append(Item.RarityHuman.is_(""))
 
-        items: List[Item] = Item.query.where(*conditions).order_by(Item.ItemOrder).all()
-        
+        query = Item.query.where(*conditions)
+        for tag_name in selected_tags:
+            tag_exists = (
+                Item.query
+                .join(item_tags, Item.id == item_tags.c.item_id)
+                .join(Tag, Tag.id == item_tags.c.tag_id)
+                .filter(func.lower(Tag.name) == tag_name.lower())
+                .limit(1)
+                .first()
+            )
+            if tag_exists:
+                query = query.filter(
+                    Item.tags.any(func.lower(Tag.name) == tag_name.lower())
+                )
+            else:
+                query = query.filter(or_(col.ilike(tag_name) for col in TagCols))  # type: ignore
+
+        items = query.order_by(Item.ItemOrder).all()
 
         if len(items) == 0:
             flash("No Results Found!", "dark")
+
+    db_tag_names = [t.name for t in
+                    Tag.query.filter(Tag.scope.in_(["both", "crate"])).order_by(func.lower(Tag.name)).all()]
     return render_template("ItemListing/public/search.html",
-                           validTags = c.validTags,
-                           currentCrates = formattedCrates,
-                           rarityList = rarityList,
-                           Items = items,
-                           recentTerm = recentTerm,
-                           recentTag = recentTag,
-                           recentTagTwo = recentTagTwo,
-                           recentTagThree = recentTagThree,
-                           recentCrate = recentCrate,
-                           recentRarity = recentRarity,
-                           numResults = len(items))
+                           validTags=db_tag_names or c.validTags,
+                           currentCrates=formattedCrates,
+                           rarityList=rarityList,
+                           Items=items,
+                           recentTerm=recentTerm,
+                           recentTag=recentTag,
+                           recentTagTwo=recentTagTwo,
+                           recentTagThree=recentTagThree,
+                           recentCrate=recentCrate,
+                           recentRarity=recentRarity,
+                           numResults=len(items))
