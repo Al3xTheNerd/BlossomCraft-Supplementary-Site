@@ -25,15 +25,15 @@
     </div>
 </nav>
 {# Admin Navbar Next #}
-
 <nav class="navbar navbar-dark navbar-expand-sm" style="background-color: var(--bs-gray-700)">
     <div class="container-fluid">
-        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarSupportedContent"
-            aria-controls="navbarSupportedContent" aria-expanded="false" aria-label="Toggle navigation">
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse"
+                data-bs-target="#adminNavbarSupportedContent"
+                aria-controls="adminNavbarSupportedContent" aria-expanded="false" aria-label="Toggle navigation">
             <span class="navbar-toggler-icon"></span>
         </button>
-        <div class="collapse navbar-collapse" id="navbarSupportedContent">
-            <ul class="navbar-nav me-auto mb-2 mb-lg-0 w-100">
+        <div class="collapse navbar-collapse" id="adminNavbarSupportedContent">
+        <ul class="navbar-nav me-auto mb-2 mb-lg-0 w-100">
 
                 {% if current_user.permissions >= 90 %}
                 <li class="nav-item"><a
@@ -41,11 +41,12 @@
                         aria-current="page" href="{{ url_for('Configuration.ManageUsers') }}">Manage Users</a></li>
                 {% endif %}
                 {% for loc, name, permission in [
-                ('Configuration.ViewQueue', "View Queue", "view_queue")
+                ('Configuration.ViewQueue', "View Queue", "view_queue"),
+                ('Configuration.ManageTags', "Manage Tags", "view_manage_tags")
                 ] %}
                 {% if current_user.has_permission(permission) %}
                 <li class="nav-item"><a class="nav-link{% if request.path == url_for(loc) %} active{%endif%}"
-                        aria-current="page" href="{{ url_for(loc) }}">{{name}}</a></li>
+                                        aria-current="page" href="{{ url_for(loc) }}">{{name}}</a></li>
                 {% endif %}
                 {% endfor %}
             </ul>

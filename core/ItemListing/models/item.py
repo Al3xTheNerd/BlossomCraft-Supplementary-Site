@@ -30,9 +30,16 @@ class Item(db.Model):
     
     SubmergedMiningSpeedAttribute = db.Column(db.Float())
     ImageType = db.Column(db.String())
-    
-    
-    def to_dict(self, includes: List[str] | str) -> Dict[str, str]:
+
+    tags = db.relationship(
+        'Tag',
+        secondary='item_tags',
+        lazy='subquery',
+        backref=db.backref('items', lazy=True)
+    )
+
+
+def to_dict(self, includes: List[str] | str) -> Dict[str, str]:
         retItem = {}
         if includes == "*":
             includes = [x for x in vars(self).keys() if not x.startswith("_")]

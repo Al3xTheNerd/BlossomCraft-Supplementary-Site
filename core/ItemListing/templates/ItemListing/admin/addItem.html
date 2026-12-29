@@ -4,6 +4,76 @@
 {% set UseTracker = false %}
 {% extends "ItemListing/IntegratedLayout.html" %}
 {% block content %}
+<style>
+    .tag-card-overflow,
+    .tag-card-overflow .give-preview-text,
+    .tag-card-overflow .give-preview-text-inner {
+        overflow: visible !important;
+    }
+    .tag-dropdown-btn {
+        border-top-left-radius: 0 !important;
+        border-bottom-left-radius: 0 !important;
+    }
+    .tag-dropdown-menu {
+        background-color: #16041a;
+        border: 2px solid #4c1d78;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.75);
+        max-height: 320px;
+        overflow-y: auto;
+        z-index: 1055;
+    }
+    .tag-dropdown-menu .tag-search {
+        background-color: #0d0210;
+        border: 1px solid #4c1d78;
+        color: #f8f9fa;
+        font-size: 0.85rem;
+    }
+    .tag-dropdown-menu .tag-search::placeholder {
+        color: #9e8cb0;
+    }
+    .tag-dropdown-menu .tag-search:focus {
+        background-color: #0d0210;
+        color: #fff;
+        border-color: #a855f7;
+        box-shadow: none;
+    }
+    .tag-option-row {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.3rem 0.5rem;
+        border-radius: 0.25rem;
+        cursor: pointer;
+        transition: background-color 0.12s ease;
+    }
+    .tag-option-row:hover {
+        background-color: #2b0b38;
+    }
+    .tag-option-row input[type="checkbox"] {
+        accent-color: #a855f7;
+        width: 14px;
+        height: 14px;
+        margin: 0;
+        cursor: pointer;
+    }
+    .tag-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        display: inline-block;
+        flex-shrink: 0;
+    }
+    .tag-selected-pill {
+        font-size: 0.95rem;
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        padding: 0.35em 0.7em;
+        color: #ffffff;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+        border: 1px solid rgba(255, 255, 255, 0.35);
+    }
+</style>
+
 <script src="{{url_for('static', filename='javascript/html2canvas.js')}}"></script>
 <div class="row gx-3 gy-3 mb-3">
     <div class="col-12">
@@ -12,7 +82,9 @@
                 <h4 class="card-title">Add Item</h4>
             </div>
             <ul class="list-group list-group-flush">
-                <li class="list-group-item mc-gold bg-dark">This page is used to add brand new items to the site. Instructions at the bottom of the page.</li>
+                <li class="list-group-item mc-gold bg-dark">This page is used to add brand new items to the site.
+                    Instructions at the bottom of the page.
+                </li>
             </ul>
         </div>
     </div>
@@ -24,7 +96,8 @@
                 <div class="give-preview-text-inner">
                     <form>
                         <div class="">
-                            <textarea class="form-control" id="rawData" rows="20">{%if rawData%}{{rawData}}{%endif%}</textarea>
+                            <textarea class="form-control" id="rawData"
+                                      rows="20">{%if rawData%}{{rawData}}{%endif%}</textarea>
                         </div>
                     </form>
                 </div>
@@ -40,7 +113,7 @@
         </div>
     </div>
     <div class="col-xs-12 col-sm-12 col-md-6 col-lg-4 col-xl-4 col-xxl-3">
-        <div class="give-preview-text-outer">
+        <div class="give-preview-text-outer tag-card-overflow">
             <div class="give-preview-text w-100">
                 <div class="give-preview-text-inner">
                     <form method="post" action="">
@@ -119,9 +192,44 @@
                                 {% endfor %}
                             </select>
                         </div>
+                        <div class="mb-3 text-start">
+                            <div class="input-group">
+                                <label class="input-group-text">Tags</label>
+                                <div class="dropdown flex-grow-1">
+                                    <button class="form-select text-start bg-white text-dark tag-dropdown-btn"
+                                            type="button" id="tagsDropdown" data-bs-toggle="dropdown"
+                                            data-bs-auto-close="outside" aria-expanded="false">
+                                        <span id="tagsDropdownLabel">Select Tags...</span>
+                                    </button>
+                                    <div class="dropdown-menu w-100 p-2 tag-dropdown-menu"
+                                         aria-labelledby="tagsDropdown">
+                                        <input type="text" class="form-control form-control-sm mb-2 tag-search"
+                                               id="tagSearchInput" placeholder="Filter tags..."
+                                               oninput="filterTagOptions()">
+                                        <div id="tagOptionsList">
+                                            {% for tag in availableTags %}
+                                            <label class="tag-option-row text-white small"
+                                                   data-tag-name="{{ tag.name|lower }}">
+                                                <input class="tag-checkbox" type="checkbox" name="tags"
+                                                       value="{{ tag.id }}" data-tag-name="{{ tag.name }}"
+                                                       data-tag-color="{{ tag.color }}"
+                                                       onchange="updateTagSelectionUI()">
+                                                <span class="tag-dot" style="background-color: {{ tag.color }};"></span>
+                                                <span>{{ tag.name }}</span>
+                                            </label>
+                                            {% else %}
+                                            <div class="text-muted small px-2 py-1">No tags available.</div>
+                                            {% endfor %}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="d-flex flex-wrap gap-1 mt-2" id="selectedTagsContainer"></div>
+                        </div>
                         <div class="form-floating mb-3">
                             <input type="text" class="form-control" name='WinPercentage' id="WinPercentageGroup"
-                                placeholder="Win Percentage">
+                                   placeholder="Win Percentage">
                             <label for="WinPercentageGroup">Win Percentage</label>
                         </div>
                         <div class="form-floating mb-3">
@@ -130,22 +238,22 @@
                         </div>
                         <div class="form-floating mb-3">
                             <input type="text" class="form-control" name='RarityHTML' id="RarityHTMLGroup"
-                                placeholder="Rarity HTML">
+                                   placeholder="Rarity HTML">
                             <label for="RarityHTMLGroup">Rarity HTML</label>
                         </div>
                         <div class="form-floating mb-3">
                             <input type="text" class="form-control" name='ItemName' id="ItemNameGroup"
-                                placeholder="Item Name">
+                                   placeholder="Item Name">
                             <label for="ItemNameGroup">Item Name</label>
                         </div>
                         <div class="form-floating mb-3">
                             <input type="text" class="form-control" name='ItemNameHTML' id="ItemNameHTMLGroup"
-                                placeholder="Item Name HTML">
+                                   placeholder="Item Name HTML">
                             <label for="ItemNameHTMLGroup">Item Name HTML</label>
                         </div>
                         <div class="form-floating mb-3">
                             <textarea class="form-control" name='Notes' placeholder="Item Notes" id="NotesGroup"
-                                style="height: 100px"></textarea>
+                                      style="height: 100px"></textarea>
                             <label for="NotesGroup">Notes</label>
                         </div>
                         <input type='text' name="RawData" id="RawData" hidden>
@@ -166,8 +274,13 @@
                 <h4 class="card-title">Initial Setup</h4>
             </div>
             <ul class="list-group list-group-flush">
-                <li class="list-group-item mc-gold bg-dark">You will need the <a href="https://modrinth.com/mod/component-viewer">Component Viewer</a> mod on <code>Fabric 1.21.8</code>. This has not been tested on any newer, or older versions.</li>
-                <li class="list-group-item mc-gold bg-dark">You will need to open the <code>Component Viewer</code> settings, and ensure the following settings are correct:</li>
+                <li class="list-group-item mc-gold bg-dark">You will need the <a
+                        href="https://modrinth.com/mod/component-viewer">Component Viewer</a> mod on <code>Fabric
+                    1.21.8</code>. This has not been tested on any newer, or older versions.
+                </li>
+                <li class="list-group-item mc-gold bg-dark">You will need to open the <code>Component Viewer</code>
+                    settings, and ensure the following settings are correct:
+                </li>
                 <li class="list-group-item mc-gold bg-dark"><code>Clipboard>Copy: Item Stack</code></li>
                 <li class="list-group-item mc-gold bg-dark"><code>Clipboard>Formatting: JSON</code></li>
                 <li class="list-group-item mc-gold bg-dark"><code>Clipboard>Indentation: 4</code></li>
@@ -182,24 +295,67 @@
                 <h4 class="card-title">Adding An Item</h4>
             </div>
             <ul class="list-group list-group-flush">
-                <li class="list-group-item mc-gold bg-dark">Once you have the <code>Component Viewer</code> mod setup, you will press <code>Ctrl+C</code> to copy the data of an item.</li>
-                <li class="list-group-item mc-gold bg-dark">Then you will press <code>Ctrl+V</code> inside the large input on the left side of the screen.</li>
-                <li class="list-group-item mc-gold bg-dark">From there, you should see the middle box fill up with an item preview, as well as sme inputs on the right side prefilling themselves. If this did not happen, please reach out to AlexTheNerd on Discord and it will be looked into to see if a bug happened, or if a mistake was made.</li>
-                <li class="list-group-item mc-gold bg-dark">For most tools/armor pieces, the <code>Primary Tag</code> box will fill itself in, however if the item is a <code>Helmet</code>, then it will likely not mark itself, and you will need to do so.</li>
-                <li class="list-group-item mc-gold bg-dark">From there, you can fill in the tag slots as needed, don't worry about messing it up, they can always be fixed later.</li>
-                <li class="list-group-item mc-gold bg-dark">The <code>Item Name</code> input is the name that the Discord bot will use, if it is a duplicate of another item it will not be able to be searched. So if needed, change it.</li>
-                <li class="list-group-item mc-gold bg-dark">The <code>Notes</code> portion is shown when people click on the item, or when it is searched using the item bot on Discord. You can use Discord formatting such as lists, underlining, bold, italics etc. as you please.</li>
+                <li class="list-group-item mc-gold bg-dark">Once you have the <code>Component Viewer</code> mod setup,
+                    you will press <code>Ctrl+C</code> to copy the data of an item.
+                </li>
+                <li class="list-group-item mc-gold bg-dark">Then you will press <code>Ctrl+V</code> inside the large
+                    input on the left side of the screen.
+                </li>
+                <li class="list-group-item mc-gold bg-dark">From there, you should see the middle box fill up with an
+                    item preview, as well as sme inputs on the right side prefilling themselves. If this did not happen,
+                    please reach out to AlexTheNerd on Discord and it will be looked into to see if a bug happened, or
+                    if a mistake was made.
+                </li>
+                <li class="list-group-item mc-gold bg-dark">For most tools/armor pieces, the <code>Primary Tag</code>
+                    box will fill itself in, however if the item is a <code>Helmet</code>, then it will likely not mark
+                    itself, and you will need to do so.
+                </li>
+                <li class="list-group-item mc-gold bg-dark">From there, you can fill in the tag slots as needed, don't
+                    worry about messing it up, they can always be fixed later.
+                </li>
+                <li class="list-group-item mc-gold bg-dark">The <code>Item Name</code> input is the name that the
+                    Discord bot will use, if it is a duplicate of another item it will not be able to be searched. So if
+                    needed, change it.
+                </li>
+                <li class="list-group-item mc-gold bg-dark">The <code>Notes</code> portion is shown when people click on
+                    the item, or when it is searched using the item bot on Discord. You can use Discord formatting such
+                    as lists, underlining, bold, italics etc. as you please.
+                </li>
                 <li class="list-group-item mc-gold bg-dark">Press <code>Add to DB!</code> when finished.</li>
-                
-                
-
             </ul>
         </div>
     </div>
 </div>
 <script>
+    function updateTagSelectionUI() {
+        const checked = document.querySelectorAll('.tag-checkbox:checked');
+        const label = document.getElementById('tagsDropdownLabel');
+        const container = document.getElementById('selectedTagsContainer');
+
+        label.textContent = checked.length > 0
+            ? `${checked.length} tag${checked.length !== 1 ? 's' : ''} selected`
+            : 'Select Tags...';
+
+        container.innerHTML = '';
+        checked.forEach(cb => {
+            const pill = document.createElement('span');
+            pill.className = 'badge tag-selected-pill';
+            pill.style.backgroundColor = cb.dataset.tagColor;
+            pill.textContent = cb.dataset.tagName;
+            container.appendChild(pill);
+        });
+    }
+
+    function filterTagOptions() {
+        const query = document.getElementById('tagSearchInput').value.toLowerCase().trim();
+        document.querySelectorAll('#tagOptionsList .tag-option-row').forEach(row => {
+            const match = row.dataset.tagName.includes(query);
+            row.style.display = match ? 'flex' : 'none';
+        });
+    }
+
     var rawDataTextarea = document.getElementById("rawData");
-    if (rawDataTextarea.addEventListener) {
+    if (rawDataTextarea && rawDataTextarea.addEventListener) {
         rawDataTextarea.addEventListener('input', function () {
             UpdatePreview();
         }, false);
@@ -310,8 +466,6 @@
         "white": "mc-white"
     };
 
-
-
     function convertEnchantmentsToHTML(enchantments, bypass = false) {
         return Object.entries(enchantments).reduce((acc, [enchant, level]) => {
             let name = enchant.replace("minecraft:", "");
@@ -343,11 +497,6 @@
     }
 
     function convertItemTypes(itemType) {
-        const itemTypesToCheck = [
-            "helmet", "chestplate", "leggings", "boots", "elytra", "pickaxe",
-            "axe", "hoe", "shovel", "rod", "sword", "crossbow", "bow", "trident", "mace"
-        ];
-
         const cleanType = itemType.replace("minecraft:", "");
 
         for (const type of validTags) {
@@ -367,6 +516,7 @@
         }
         return null;
     }
+
     function extractRarityFromLore(ItemLoreHuman) {
         for (const line of ItemLoreHuman) {
             if (line.includes("Rarity: ")) {
@@ -389,30 +539,9 @@
         }
         return InfiniteBlock;
     }
-    function takeScreenshot() {
-        const targetElement = document.getElementById('screenshotMarker');
-
-        html2canvas(targetElement).then(canvas => {
-            const imageDataURL = canvas.toDataURL('image/png');
-
-            // Display the captured image
-            const img = document.createElement('img');
-            img.src = imageDataURL;
-            document.body.appendChild(img);
-
-            // Optionally, trigger download
-            const link = document.createElement('a');
-            link.href = imageDataURL;
-            link.download = 'item.png';
-            link.click();
-            link.remove()
-        });
-    }
 
     function flattenMCTextComponent(component, parentStyles = {}) {
         const parts = [];
-
-        // Handle string input
         if (typeof component === "string") {
             try {
                 component = JSON.parse(component);
@@ -420,141 +549,119 @@
                 return [{ text: component }];
             }
         }
-
-        // Guard against invalid input
         if (!component || typeof component !== "object") return [];
-        // Merge styles from parent
         const currentStyles = { ...parentStyles };
         if (component.color !== undefined) currentStyles.color = component.color;
         if (component.bold !== undefined) currentStyles.bold = component.bold;
         if (component.italic !== undefined) currentStyles.italic = component.italic;
         if (component.underlined !== undefined) currentStyles.underlined = component.underlined;
         if (component.obfuscated !== undefined) currentStyles.obfuscated = component.obfuscated;
-        // If this component itself has text, record it
         if (component.text && component.text !== "") {
             parts.push({ text: component.text, ...currentStyles });
         }
-
-        // If there’s an "extra", recurse into it
         if (component.extra && Array.isArray(component.extra)) {
             for (const child of component.extra) {
                 parts.push(...flattenMCTextComponent(child, currentStyles));
             }
         }
-
         return parts;
     }
 
-    // Convert Minecraft text component to HTML
     function convertMCLineToHTML(line) {
         const parts = flattenMCTextComponent(line);
         if (!parts.length) return "";
-
         let html = "";
         for (const part of parts) {
             let text = part.text;
-
             let styles = "";
             let colorClass = "";
-
             if (part.color && ColorCodes[part.color]) {
                 colorClass += ColorCodes[part.color];
             } else if (part.color) {
                 styles += `color:${part.color};`;
             }
-
             if (part.bold) styles += "font-weight:bold;";
             if (part.italic) styles += "font-style:italic;";
             if (part.underlined) styles += "text-decoration:underline;";
-
-            if (part.obfuscated)
+            if (part.obfuscated) {
                 text = `<span class="mc-obfuscated">${text}</span>`;
-
+            }
             html += `<span class="${colorClass}" style="${styles}">${text}</span>`;
         }
-
-        // Check if html contains any non-whitespace text content
         const tempDiv = document.createElement('div');
         tempDiv.innerHTML = html;
         if (!tempDiv.textContent.trim()) return "";
-
         return html;
     }
 
-    // Convert Minecraft text component to plain human-readable text
     function convertMCLineToHumanReadable(line) {
         const parts = flattenMCTextComponent(line);
         return parts.map(p => p.text).join("");
     }
 
-    // Updated UpdatePreview function
     function UpdatePreview() {
-        const rawData = JSON.parse(rawDataTextarea.value);
-        let finalItemType = convertItemTypes(rawData.id);
+        if (!rawDataTextarea || !rawDataTextarea.value.trim()) return;
+        try {
+            const rawData = JSON.parse(rawDataTextarea.value);
+            let finalItemType = convertItemTypes(rawData.id);
 
-        const itemName = rawData.components["minecraft:custom_name"];
-        const finalItemNameHTML = convertMCLineToHTML(itemName);
-        const finalItemNameHuman = convertMCLineToHumanReadable(itemName).replaceAll("§", "").replaceAll("&", "");
+            const itemName = rawData.components["minecraft:custom_name"];
+            const finalItemNameHTML = convertMCLineToHTML(itemName);
+            const finalItemNameHuman = convertMCLineToHumanReadable(itemName).replaceAll("§", "").replaceAll("&", "");
 
-        let EnchantmentsHTML = [];
-        let EnchantmentsHuman = [];
-        if ("minecraft:enchantments" in rawData.components) {
-            const enchantments = rawData.components["minecraft:enchantments"];
-            EnchantmentsHTML = convertEnchantmentsToHTML(enchantments);
-            EnchantmentsHuman = convertEnchantmentsToHumanReadable(enchantments);
-        }
-
-        let ItemLoreHTML = [];
-        let ItemLoreHuman = [];
-        if (rawData.components["minecraft:lore"]) {
-            for (const loreLine of rawData.components["minecraft:lore"]) {
-                ItemLoreHTML.push(convertMCLineToHTML(loreLine));
-                ItemLoreHuman.push(convertMCLineToHumanReadable(loreLine).replaceAll("§", "").replaceAll("&", ""));
+            let EnchantmentsHTML = [];
+            let EnchantmentsHuman = [];
+            if ("minecraft:enchantments" in rawData.components) {
+                const enchantments = rawData.components["minecraft:enchantments"];
+                EnchantmentsHTML = convertEnchantmentsToHTML(enchantments);
+                EnchantmentsHuman = convertEnchantmentsToHumanReadable(enchantments);
             }
+
+            let ItemLoreHTML = [];
+            let ItemLoreHuman = [];
+            if (rawData.components["minecraft:lore"]) {
+                for (const loreLine of rawData.components["minecraft:lore"]) {
+                    ItemLoreHTML.push(convertMCLineToHTML(loreLine));
+                    ItemLoreHuman.push(convertMCLineToHumanReadable(loreLine).replaceAll("§", "").replaceAll("&", ""));
+                }
+            }
+
+            const Unbreakable = "minecraft:unbreakable" in rawData.components;
+
+            let finalHTML = `<div>${finalItemNameHTML}</div>`;
+            for (const enchant of EnchantmentsHTML) finalHTML += `<div>${enchant}</div>`;
+            for (const line of ItemLoreHTML) finalHTML += `<div>${line || "&nbsp;"}</div>`;
+            if (Unbreakable) finalHTML += `<div><span class="mc-blue">Unbreakable</span></div>`;
+            finalHTML += `<div><span class='mc-dark-gray'>${rawData.id}</span></div>`;
+
+            if (detectInfiniteBlock(ItemLoreHuman, finalItemNameHuman) === 1) finalItemType = "Infinite";
+
+            let finalHuman = `${finalItemNameHuman} `;
+            finalHuman += EnchantmentsHuman.join(" ");
+            finalHuman += ItemLoreHuman.join(" ");
+            if (Unbreakable) finalHuman += " Unbreakable";
+            finalHuman += ` ${rawData.id}`;
+
+            const WinPercentage = extractWinChanceFromLore(ItemLoreHuman);
+            const RarityHuman = extractRarityFromLore(ItemLoreHuman);
+            const RarityHTML = extractRarityFromLore(ItemLoreHTML);
+
+            document.getElementById("itemPreview").innerHTML = finalHTML;
+            if (finalItemType) document.getElementById('PrimaryTagGroup').value = finalItemType;
+            document.getElementById('WinPercentageGroup').value = WinPercentage;
+            document.getElementById('RarityGroup').value = RarityHuman;
+            document.getElementById('RarityHTMLGroup').value = RarityHTML;
+            document.getElementById('ItemNameGroup').value = finalItemNameHuman;
+            document.getElementById('ItemNameHTMLGroup').value = finalItemNameHTML;
+            document.getElementById('RawData').value = JSON.stringify(rawData);
+            document.getElementById('HumanData').value = finalHuman;
+            document.getElementById('HTMLData').value = finalHTML;
+        } catch (e) {
+            // Wait until JSON is valid while typing
         }
-
-        const Unbreakable = "minecraft:unbreakable" in rawData.components;
-
-        // Build final HTML preview
-        let finalHTML = `<div>${finalItemNameHTML}</div>`;
-        for (const enchant of EnchantmentsHTML) finalHTML += `<div>${enchant}</div>`;
-        for (const line of ItemLoreHTML) finalHTML += `<div>${line || "&nbsp;"}</div>`;
-        if (Unbreakable) finalHTML += `<div><span class="mc-blue">Unbreakable</span></div>`;
-        finalHTML += `<div><span class='mc-dark-gray'>${rawData.id}</span></div>`;
-
-        if (detectInfiniteBlock(ItemLoreHuman, finalItemNameHuman) === 1) finalItemType = "Infinite";
-
-        // Build human-readable text
-        let finalHuman = `${finalItemNameHuman} `;
-        finalHuman += EnchantmentsHuman.join(" ");
-        finalHuman += ItemLoreHuman.join(" ");
-        if (Unbreakable) finalHuman += " Unbreakable";
-        finalHuman += ` ${rawData.id}`
-
-        WinPercentage = extractWinChanceFromLore(ItemLoreHuman);
-        RarityHuman = extractRarityFromLore(ItemLoreHuman);
-        RarityHTML = extractRarityFromLore(ItemLoreHTML);
-
-        // Update HTML elements
-        document.getElementById("itemPreview").innerHTML = finalHTML;
-        if (finalItemType) document.getElementById('PrimaryTagGroup').value = finalItemType;
-        document.getElementById('WinPercentageGroup').value = WinPercentage;
-        document.getElementById('RarityGroup').value = RarityHuman;
-        document.getElementById('RarityHTMLGroup').value = RarityHTML;
-        document.getElementById('ItemNameGroup').value = finalItemNameHuman;
-        document.getElementById('ItemNameHTMLGroup').value = finalItemNameHTML;
-        document.getElementById('RawData').value = JSON.stringify(rawData);
-        document.getElementById('HumanData').value = finalHuman;
-        document.getElementById('HTMLData').value = finalHTML;
-
-        // takeScreenshot()
     }
 
-    UpdatePreview()
-
-
-
+    updateTagSelectionUI();
+    UpdatePreview();
 </script>
-
-
 {% endblock %}

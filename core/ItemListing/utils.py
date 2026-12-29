@@ -1,11 +1,13 @@
-from sqlalchemy import or_
+from sqlalchemy import or_, func
 from re import sub
 from typing import List
 from collections import defaultdict
 from sqlalchemy import desc
+from core.Configuration.models.tag import Tag, item_tags
 from core.ItemListing.models import Item, Crate
 
 from core.MiscellaneousItemList.models import MiscellaneousItem
+
 
 def roman_to_int(numeral: str):
     roman_map = {'I': 1, 'V': 5, 'X': 10, 'L': 50, 'C': 100, 'D': 500, 'M': 1000}
@@ -46,13 +48,37 @@ def convert_int_to_roman(text: str):
     return newText
 
 
-TagCols = [Item.TagPrimary, Item.TagSecondary, Item.TagTertiary, Item.TagQuaternary, Item.TagQuinary, Item.TagSenary, Item.TagSeptenary]
+TagCols = [Item.TagPrimary, Item.TagSecondary, Item.TagTertiary, Item.TagQuaternary, Item.TagQuinary, Item.TagSenary,
+           Item.TagSeptenary]
+
+
 def noDupes(items: list[Item]) -> list[Item]:
-    returnItems = [item for item in items if "Repeat Appearance" not in [item.TagPrimary, item.TagSecondary, item.TagTertiary, item.TagQuaternary, item.TagQuinary, item.TagSenary, item.TagSeptenary]]
-    return returnItems
+    def has_repeat(item: Item) -> bool:
+        rel_names = {t.name.lower() for t in getattr(item, "tags", []) if getattr(t, "name", None)}
+        if "repeat appearance" in rel_names:
+            return True
+        legacy_vals = [
+            item.TagPrimary, item.TagSecondary, item.TagTertiary,
+            item.TagQuaternary, item.TagQuinary, item.TagSenary, item.TagSeptenary,
+        ]
+        return any((v or "").strip().lower() == "repeat appearance" for v in legacy_vals)
+
+    return [item for item in items if not has_repeat(item)]
+
 
 def SingleTagQuery(tag: str) -> list[Item]:
-    return Item.query.filter(or_(col.is_(tag) for col in TagCols)).order_by(Item.ItemOrder).all() # type: ignore
+    items = (
+        Item.query
+        .join(item_tags, Item.id == item_tags.c.item_id)
+        .join(Tag, Tag.id == item_tags.c.tag_id)
+        .filter(func.lower(Tag.name) == tag.lower())
+        .order_by(Item.ItemOrder)
+        .all()
+    )
+    if items:
+        return items
+    return Item.query.filter(or_(col.is_(tag) for col in TagCols)).order_by(Item.ItemOrder).all()  # type: ignore
+
 
 def getAlternateNumbers(input: str) -> List[str]:
     return [input, convert_int_to_roman(input), convert_roman_in_string(input)]
