@@ -74,7 +74,7 @@ def determineMiscIncludedInfo(headers: dict):
             eventualReturn = str(inc).split(";")
             toRemove = []
             for ret in eventualReturn:
-                if ret not in vars(MiscellaneousItem).keys():
+                if ret != "Tags" and ret not in vars(MiscellaneousItem).keys():
                     toRemove.append(ret)
                     messages.append(APIErrorHandler.process(APIErrors.INVALID_COLUMN, ret))
             eventualReturn = [x for x in eventualReturn if x not in toRemove]
@@ -85,6 +85,30 @@ def determineMiscIncludedInfo(headers: dict):
         "id",
         "ItemName"
         ], messages
+
+
+def _prepare_item_query_inc(inc):
+    """Return (include_tags, db_inc) so SQLAlchemy to_dict() never sees virtual 'Tags'."""
+    include_tags = inc == "*" or (isinstance(inc, list) and "Tags" in inc)
+    db_inc = [col for col in inc if col != "Tags"] if isinstance(inc, list) else inc
+    return include_tags, db_inc
+
+def _serialize_misc_item(item: MiscellaneousItem, db_inc, include_tags: bool) -> dict:
+    if hasattr(item, "to_dict") and callable(item.to_dict):
+        item_dict = item.to_dict(db_inc)
+    else:
+        if db_inc == "*":
+            cols = [
+                k for k, v in vars(MiscellaneousItem).items()
+                if not k.startswith("_") and not callable(v) and k != "query"
+            ]
+        else:
+            cols = list(db_inc or ["id", "ItemName"])
+        item_dict = {col: getattr(item, col, None) for col in cols}
+
+    if include_tags:
+        item_dict["Tags"] = [t.name for t in getattr(item, "tags", [])]
+    return item_dict
 
 
 def buildResponse(data: List[dict] | None, messages: List[str]) -> Response:
@@ -114,12 +138,16 @@ def CratesAPI():
     crates = [x.to_dict(inc) for x in Crate.query.order_by(Crate.id).all()]
     return jsonify(crates)
 
-@app.route('/api/miscitems') # type: ignore
+
+@app.route('/api/miscitems')  # type: ignore
 def MiscItemsAPI():
     """Get all items."""
     inc, messages = determineMiscIncludedInfo(request.headers)
-    items = [x.to_dict(inc) for x in MiscellaneousItem.query.order_by(MiscellaneousItem.ItemOrder).all()]
+    include_tags, db_inc = _prepare_item_query_inc(inc)
+    query_items = MiscellaneousItem.query.order_by(MiscellaneousItem.ItemOrder).all()
+    items = [_serialize_misc_item(x, db_inc, include_tags) for x in query_items]
     return buildResponse(items, messages)
+
 
 @app.route('/api/miscgroups') # type: ignore
 def MiscGroupsAPI():

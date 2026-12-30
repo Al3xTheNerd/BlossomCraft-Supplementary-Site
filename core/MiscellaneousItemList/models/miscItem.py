@@ -16,17 +16,19 @@ class MiscellaneousItem(db.Model):
     
     ItemOrder = db.Column(db.Integer())
     ImageType = db.Column(db.String())
-    
-    
+
     def to_dict(self, includes: List[str] | str) -> Dict[str, str]:
         retItem = {}
         if includes == "*":
-            includes = [x for x in vars(self).keys() if not x.startswith("_")]
+            includes = [col.name for col in self.__table__.columns]
         for inc in includes:
-            retItem[inc] = vars(self)[inc]
+            if inc == "tags":
+                continue
+            retItem[inc] = getattr(self, inc, None)
         return retItem
-    
-    def icon_based_image(self) -> str:
+
+
+def icon_based_image(self) -> str:
         return f"""<img class="w-100" src="{url_for('static', filename = f"images/Misc_Icons/{self.id}.{self.ImageType}")}" data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="bottom" data-bs-title="<div class='give-preview-text-outer marker'><div class='give-preview-text w-100'><div class='give-preview-text-inner text-start'>{self.ItemHTML.replace('"', '&quot;')}</div></div></div>">"""
         
         
