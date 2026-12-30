@@ -62,7 +62,7 @@ def determineIncludedInfo(headers: dict):
             eventualReturn = str(inc).split(";")
             toRemove = []
             for ret in eventualReturn:
-                if ret not in vars(Item).keys():
+                if ret != "Tags" and ret not in vars(Item).keys():
                     toRemove.append(ret)
                     messages.append(APIErrorHandler.process(APIErrors.INVALID_COLUMN, ret))
             eventualReturn = [x for x in eventualReturn if x not in toRemove]
@@ -74,6 +74,31 @@ def determineIncludedInfo(headers: dict):
             "id",
             "ItemName"
         ], messages
+
+
+def _prepare_item_query_inc(inc):
+    """Return (include_tags, db_inc) so SQLAlchemy to_dict() never sees virtual 'Tags'."""
+    include_tags = inc == "*" or (isinstance(inc, list) and "Tags" in inc)
+    db_inc = [col for col in inc if col != "Tags"] if isinstance(inc, list) else inc
+    return include_tags, db_inc
+
+
+def _serialize_item(item: Item, db_inc, include_tags: bool) -> dict:
+    if hasattr(item, "to_dict") and callable(item.to_dict):
+        item_dict = item.to_dict(db_inc)
+    else:
+        if db_inc == "*":
+            cols = [
+                k for k, v in vars(Item).items()
+                if not k.startswith("_") and not callable(v) and k != "query"
+            ]
+        else:
+            cols = list(db_inc or ["id", "ItemName"])
+        item_dict = {col: getattr(item, col, None) for col in cols}
+
+    if include_tags:
+        item_dict["Tags"] = [t.name for t in getattr(item, "tags", [])]
+    return item_dict
 
 
 def determineMiscIncludedInfo(headers: dict):
@@ -109,7 +134,9 @@ def buildResponse(data: List[dict] | None, messages: List[str]) -> Response:
 def ItemsAPI():
     """Get all items."""
     inc, messages = determineIncludedInfo(request.headers)
-    items = [x.to_dict(inc) for x in Item.query.order_by(Item.ItemOrder).all()]
+    include_tags, db_inc = _prepare_item_query_inc(inc)
+    query_items = Item.query.order_by(Item.ItemOrder).all()
+    items = [_serialize_item(x, db_inc, include_tags) for x in query_items]
     return buildResponse(items, messages)
 
 
@@ -170,7 +197,9 @@ def SetsAPI():
 def ItemNameSearchAPI(term: str):
     """Search for items by name."""
     inc, messages = determineIncludedInfo(request.headers)
-    items = [x.to_dict(inc) for x in Item.query.filter(Item.ItemName.ilike(f"%{term}%")).order_by(Item.ItemOrder).all()]
+    include_tags, db_inc = _prepare_item_query_inc(inc)
+    query_items = Item.query.filter(Item.ItemName.ilike(f"%{term}%")).order_by(Item.ItemOrder).all()
+    items = [_serialize_item(x, db_inc, include_tags) for x in query_items] if query_items else None
     if not items:
         items = None
         messages.append(APIErrors.NO_RESULTS)
@@ -182,16 +211,17 @@ def ItemNameSearchAPI(term: str):
 def ItemIDSearchAPI(id: int):
     """Search for items by name."""
     inc, messages = determineIncludedInfo(request.headers)
+    include_tags, db_inc = _prepare_item_query_inc(inc)
     item = Item.query.filter(Item.id == id).one_or_none()
-    if isinstance(item, Item):
-        item = [item.to_dict(inc)]  # type: ignore
-    return buildResponse(item, messages)
+    payload = [_serialize_item(item, db_inc, include_tags)] if isinstance(item, Item) else None
+    return buildResponse(payload, messages)
 
 
 @app.route('/api/search/tag/<tag>')  # type: ignore
 def TagSearchAPI(tag: str):
     """Search for crate items by dynamic tag (with legacy column fallback)."""
     inc, messages = determineIncludedInfo(request.headers)
+    include_tags, db_inc = _prepare_item_query_inc(inc)
     items = (
         Item.query
         .join(item_tags, Item.id == item_tags.c.item_id)
@@ -203,7 +233,7 @@ def TagSearchAPI(tag: str):
     if not items:
         items = Item.query.filter(or_(col == tag for col in TagCols)).order_by(Item.ItemOrder).all()  # type: ignore
 
-    payload = [x.to_dict(inc) for x in items] if items else None
+    payload = [_serialize_item(x, db_inc, include_tags) for x in items] if items else None
     if not payload:
         messages.append(APIErrors.NO_RESULTS)
     return buildResponse(payload, messages)
