@@ -12,6 +12,7 @@ from core.Configuration.models import User, Logs, Queue
 from core.extensions import db
 from core.Configuration.decorators import permission_level_required, has_permission
 from core.Configuration.models import uploadLog
+from core.Configuration.models.tag import Tag
 from core.utils import randomCode
 from core.permissions import RegisteredPermissions
 from core.Configuration import bp
@@ -108,7 +109,7 @@ def ManageUser_POST(userID: int):
 @bp.route('/admin/logs/<logType>')
 @permission_level_required(90)
 def viewLogs(logType):
-    validTypes = ["All", "Item", "Crate", "Set", "User", "Group", "Misc Item"]
+    validTypes = ["All", "Item", "Crate", "Set", "User", "Group", "Misc Item", "Tag"]
     if logType in validTypes:
         if logType == "All":
             logs = Logs.query.order_by(Logs.id.desc()).all()
@@ -168,3 +169,55 @@ def DeleteFromQueue(queueID):
     else:
         flash("Item does not exist in Queue.")
     return redirect(url_for("Configuration.ViewQueue"))
+
+
+@bp.route('/admin/managetags', methods=['GET', 'POST'])
+@has_permission("view_manage_tags")
+def ManageTags():
+    if request.method == 'POST':
+        form = request.form
+        action = form.get("action")
+
+        if action == "create":
+            name = form.get("name", "").strip()
+            category = form.get("category", "Miscellaneous").strip() or "Miscellaneous"
+            color = form.get("color", "#6c757d").strip() or "#6c757d"
+            scope = form.get("scope", "both")
+            if not name:
+                flash("Tag name cannot be empty.", "warning")
+            elif Tag.query.filter_by(name=name).first():
+                flash(f"Tag '{name}' already exists.", "warning")
+            else:
+                new_tag = Tag(name=name, category=category, color=color, scope=scope)
+                db.session.add(new_tag)
+                db.session.commit()
+                uploadLog(current_user, "Tag", f"Created tag '{name}' ({category}, {scope}).", new_tag.id)
+                flash(f"Tag '{name}' created!", "dark")
+
+        elif action == "edit":
+            tag = Tag.query.get(form.get("tag_id"))
+            if tag:
+                old_name = tag.name
+                tag.name = form.get("name", tag.name).strip()
+                tag.category = form.get("category", tag.category).strip() or "Miscellaneous"
+                tag.color = form.get("color", tag.color).strip() or "#6c757d"
+                tag.scope = form.get("scope", tag.scope)
+                db.session.commit()
+                uploadLog(current_user, "Tag", f"Updated tag '{old_name}' -> '{tag.name}'.", tag.id)
+                flash(f"Tag '{tag.name}' updated.", "dark")
+
+        elif action == "delete":
+            tag = Tag.query.get(form.get("tag_id"))
+            if tag:
+                name = tag.name
+                db.session.delete(tag)
+                db.session.commit()
+                uploadLog(current_user, "Tag", f"Deleted tag '{name}'.", None)
+                flash(f"Tag '{name}' deleted.", "dark")
+
+        return redirect(url_for("Configuration.ManageTags"))
+
+    all_tags = Tag.query.order_by(Tag.category, Tag.name).all()
+    categories = sorted(set(t.category for t in all_tags))
+    return render_template("Configuration/admin/manageTags.html", tags=all_tags, categories=categories)
+

@@ -4,6 +4,78 @@
 {% set UseTracker = false %}
 {% extends "MiscellaneousItemList/IntegratedLayout.html" %}
 {% block content %}
+<style>
+    .tag-card-overflow,
+    .tag-card-overflow .give-preview-text,
+    .tag-card-overflow .give-preview-text-inner {
+        overflow: visible !important;
+    }
+    .tag-dropdown-btn {
+        border-top-left-radius: 0 !important;
+        border-bottom-left-radius: 0 !important;
+    }
+    .tag-dropdown-menu {
+        background-color: #16041a;
+        border: 2px solid #4c1d78;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.75);
+        max-height: 320px;
+        overflow-y: auto;
+        z-index: 1055;
+    }
+    .tag-dropdown-menu .tag-search {
+        background-color: #0d0210;
+        border: 1px solid #4c1d78;
+        color: #f8f9fa;
+        font-size: 0.85rem;
+    }
+    .tag-dropdown-menu .tag-search::placeholder {
+        color: #9e8cb0;
+    }
+    .tag-dropdown-menu .tag-search:focus {
+        background-color: #0d0210;
+        color: #fff;
+        border-color: #a855f7;
+        box-shadow: none;
+    }
+    .tag-option-row {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.3rem 0.5rem;
+        border-radius: 0.25rem;
+        cursor: pointer;
+        transition: background-color 0.12s ease;
+    }
+    .tag-option-row:hover {
+        background-color: #2b0b38;
+    }
+    .tag-option-row input[type="checkbox"] {
+        accent-color: #a855f7;
+        width: 14px;
+        height: 14px;
+        margin: 0;
+        cursor: pointer;
+    }
+    .tag-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        display: inline-block;
+        flex-shrink: 0;
+    }
+    .tag-selected-pill {
+        font-size: 0.95rem;
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        padding: 0.35em 0.7em;
+        color: #ffffff;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+        border: 1px solid rgba(255, 255, 255, 0.35);
+    }
+
+</style>
+
+
 <div class="row gx-3 gy-3 mb-3">
     <div class="col-12">
         <div class="card text-white bg-dark">
@@ -12,17 +84,29 @@
             </div>
             <ul class="list-group list-group-flush">
                 <li class="list-group-item mc-gold bg-dark">This page is used to change the tags of a miscellaneous
-                    item.</li>
+                    item.
+                </li>
                 <li class="list-group-item mc-gold bg-dark">The <code>Notes</code> portion is shown when people click on
                     the item, or when it is searched using the item bot on Discord. You can use Discord formatting such
-                    as lists, underlining, bold, italics etc. as you please.</li>
+                    as lists, underlining, bold, italics etc. as you please.
+                </li>
             </ul>
         </div>
     </div>
 </div>
 <div class="row gx-3 gy-3">
     <div class="col-xs-12 col-sm-12 col-md-6 col-lg-4 col-xl-4 col-xxl-3">
+        <button type="button" onclick="formatJSON()">Indent JSON</button>
         <div class="give-preview-text-outer">
+            <div class="give-preview-text w-100">
+                <div class="give-preview-text-inner">
+                    <textarea class="form-control" id="rawData" rows="20">{{ item.RawData }}</textarea>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-xs-12 col-sm-12 col-md-6 col-lg-4 col-xl-4 col-xxl-3">
+        <div class="give-preview-text-outer" id="screenshotMarker">
             <div class="give-preview-text w-100">
                 <div class="give-preview-text-inner text-start" id="itemPreview">
                     {{ item.ItemHTML | safe }}
@@ -31,20 +115,20 @@
         </div>
     </div>
     <div class="col-xs-12 col-sm-12 col-md-6 col-lg-4 col-xl-4 col-xxl-3">
-        <div class="give-preview-text-outer">
+        <div class="give-preview-text-outer tag-card-overflow">
             <div class="give-preview-text w-100">
                 <div class="give-preview-text-inner">
-                    <form method="post" action="">
+                <form method="post" action="">
                         {% if current_user.has_permission("edit_misc_item_notes") %}
                         <div class="form-floating mb-3">
                             <textarea class="form-control" name='Notes' placeholder="Item Notes" id="NotesGroup"
-                                style="height: 100px">{{item.Notes}}</textarea>
+                                      style="height: 100px">{{item.Notes}}</textarea>
                             <label for="NotesGroup">Notes</label>
                         </div>
                         {% else %}
                         <div class="form-floating mb-3">
                             <textarea class="form-control" placeholder="Item Notes" id="NotesGroup"
-                                style="height: 100px" disabled>{{item.Notes}}</textarea>
+                                      style="height: 100px" disabled>{{item.Notes}}</textarea>
                             <label for="NotesGroup">Notes</label>
                         </div>
                         {% endif %}
@@ -58,7 +142,8 @@
                                 {% else %}
                                 {% for id, details in currentGroups.items() %}
                                 <option value="{{ id }}" {% if item.GroupID==id|string %} selected{%endif%}>{{
-                                    details["GroupName"] }}</option>
+                                    details["GroupName"] }}
+                                </option>
                                 {% endfor %}
                                 {% endif %}
                             </select>
@@ -71,9 +156,9 @@
                                 <option value="">Create a new Group First!</option>
                                 {% else %}
                                 {% for id, details in currentGroups.items() %}
-                                    {% if item.GroupID==id|string %}
-                                        <option value="{{ id }}">{{ details["GroupName"] }}</option>
-                                    {% endif %}
+                                {% if item.GroupID==id|string %}
+                                <option value="{{ id }}">{{ details["GroupName"] }}</option>
+                                {% endif %}
                                 {% endfor %}
                                 {% endif %}
                             </select>
@@ -83,56 +168,233 @@
                         {% if current_user.has_permission("edit_misc_item_item_name") %}
                         <div class="form-floating mb-3">
                             <input type="text" class="form-control" name='ItemName' id="ItemNameeGroup"
-                                placeholder="Item Name" value="{{item.ItemName}}">
+                                   placeholder="Item Name" value="{{item.ItemName}}">
                             <label for="ItemNameGroup">Item Name</label>
                         </div>
                         {% else %}
                         <div class="form-floating mb-3">
                             <input type="text" class="form-control" id="ItemNameeGroup"
-                                placeholder="Item Name" value="{{item.ItemName}}" disabled>
+                                   placeholder="Item Name" value="{{item.ItemName}}" disabled>
                             <label for="ItemNameGroup">Item Name</label>
                         </div>
                         {% endif %}
 
+                        <div class="mb-3 text-start">
+                            <div class="input-group">
+                                <label class="input-group-text">Tags</label>
+                                <div class="dropdown flex-grow-1">
+                                    <button class="form-select text-start bg-white text-dark tag-dropdown-btn"
+                                            type="button" id="tagsDropdown" data-bs-toggle="dropdown"
+                                            data-bs-auto-close="outside" aria-expanded="false">
+                                        <span id="tagsDropdownLabel">
+                                            {% if item.tags %}
+                                                {{ item.tags|length }} tag{{ 's' if item.tags|length != 1 else '' }} selected
+                                            {% else %}
+                                                Select Tags...
+                                            {% endif %}
+                                        </span>
+                                    </button>
+                                    <div class="dropdown-menu w-100 p-2 tag-dropdown-menu"
+                                         aria-labelledby="tagsDropdown">
+                                        <input type="text" class="form-control form-control-sm mb-2 tag-search"
+                                               id="tagSearchInput" placeholder="Filter tags..."
+                                               oninput="filterTagOptions()">
+                                        <div id="tagOptionsList">
+                                            {% for tag in availableTags %}
+                                            <label class="tag-option-row text-white small"
+                                                   data-tag-name="{{ tag.name|lower }}">
+                                                <input class="tag-checkbox" type="checkbox" name="tags"
+                                                       value="{{ tag.id }}" data-tag-name="{{ tag.name }}"
+                                                       data-tag-color="{{ tag.color }}"
+                                                       {% if tag in item.tags %}checked{% endif %}
+                                                       onchange="updateTagSelectionUI()">
+                                                <span class="tag-dot" style="background-color: {{ tag.color }};"></span>
+                                                <span>{{ tag.name }}</span>
+                                            </label>
+                                            {% else %}
+                                            <div class="text-muted small px-2 py-1">No tags available.</div>
+                                            {% endfor %}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="d-flex flex-wrap gap-1 mt-2" id="selectedTagsContainer">
+                                {% for tag in item.tags %}
+                                <span class="badge tag-selected-pill"
+                                      style="background-color: {{ tag.color }};">{{ tag.name }}</span>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        <input type="text" name="RawData" id="RawData" value="{{ item.RawData }}" hidden>
+                        <input type="text" name="HumanData" id="HumanData" value="{{ item.ItemHuman }}" hidden>
+                        <input type="text" name="HTMLData" id="HTMLData" value="{{ item.ItemHTML }}" hidden>
                         <button class="btn btn-primary mb-1" type="submit">Submit Changes</button>
                     </form>
                 </div>
             </div>
         </div>
     </div>
-    {% if current_user.has_permission("edit_misc_item_image") %}
     <div class="col-xs-12 col-sm-12 col-md-6 col-lg-4 col-xl-4 col-xxl-3">
         <div class="card bg-dark border-white">
             <h3 class="card-header border-white text-white">Upload Icon Image</h3>
             <div class="card-body weird-margins" id="colorsContainer">
-                <form method="post" id="exportForm" enctype=multipart/form-data>
+                <div class="mb-3 text-center">
+                    <div class="text-white-50 small mb-2">Current Image</div>
+                    <div class="d-inline-block p-2 rounded"
+                         style="background-color: #16041a; border: 2px solid #4c1d78;">
+                        <img height="108" width="108" alt="{{ item.ItemName }}"
+                             src="{{ url_for('static', filename='images/Misc_Icons/' ~ item.id ~ '.' ~ item.ImageType) }}">
+                    </div>
+                </div>
+
+                {% if current_user.has_permission("edit_misc_item_image") %}
+                <hr class="border-secondary my-3">
+                <form method="post" id="exportForm" enctype="multipart/form-data">
                     <div class="mb-3">
-                        <label for="DescriptionGroup">.png or .gif File</label>
-                        <input type="file" class="form-control" name='file' id="DescriptionGroup"
-                            placeholder="Select .png or .gif file">
+                        <label for="DescriptionGroup" class="text-white">.png or .gif File</label>
+                        <input type="file" class="form-control" name="file" id="DescriptionGroup"
+                               placeholder="Select .png or .gif file">
                     </div>
                     <button type="submit" name="FileForm" class="btn btn-danger">
                         Upload Data
                     </button>
                 </form>
+                {% endif %}
             </div>
         </div>
     </div>
-    {% endif %}
-    <div class="col-xs-12 col-sm-12 col-md-6 col-lg-4 col-xl-4 col-xxl-3">
-        <div class="give-preview-text-outer">
-            <div class="give-preview-text w-100">
-                <div class="give-preview-text-inner">
-                    <img height='108' width='108'
-                        src="{{url_for('static', filename='images/Misc_Icons/' ~ item.id ~ '.' ~ item.ImageType)}}">
-                </div>
-            </div>
-        </div>
-    </div>
-
-
-
 </div>
 
-</div>
+
+<script>
+    function updateTagSelectionUI() {
+        const checked = document.querySelectorAll('.tag-checkbox:checked');
+        const label = document.getElementById('tagsDropdownLabel');
+        const container = document.getElementById('selectedTagsContainer');
+
+        label.textContent = checked.length > 0
+            ? `${checked.length} tag${checked.length !== 1 ? 's' : ''} selected`
+            : 'Select Tags...';
+
+        container.innerHTML = '';
+        checked.forEach(cb => {
+            const pill = document.createElement('span');
+            pill.className = 'badge tag-selected-pill';
+            pill.style.backgroundColor = cb.dataset.tagColor;
+            pill.textContent = cb.dataset.tagName;
+            container.appendChild(pill);
+        });
+    }
+
+    function filterTagOptions() {
+        const query = document.getElementById('tagSearchInput').value.toLowerCase().trim();
+        document.querySelectorAll('#tagOptionsList .tag-option-row').forEach(row => {
+            const match = row.dataset.tagName.includes(query);
+            row.style.display = match ? 'flex' : 'none';
+        });
+    }
+
+        const rawDataTextarea = document.getElementById("rawData");
+    if (rawDataTextarea) {
+        rawDataTextarea.addEventListener('input', function () {
+            UpdatePreview();
+        }, false);
+    }
+
+    function formatJSON() {
+        try {
+            const jsonObject = JSON.parse(rawDataTextarea.value);
+            rawDataTextarea.value = JSON.stringify(jsonObject, null, 4);
+        } catch (error) {
+            alert("Invalid JSON! Please check your syntax.");
+        }
+    }
+
+    const ColorCodes = {
+        "black": "mc-black", "dark_blue": "mc-dark-blue", "dark_green": "mc-dark-green",
+        "dark_aqua": "mc-dark-aqua", "dark_red": "mc-dark-red", "dark_purple": "mc-dark-purple",
+        "gold": "mc-gold", "gray": "mc-gray", "dark_gray": "mc-dark-gray", "blue": "mc-blue",
+        "green": "mc-green", "aqua": "mc-aqua", "red": "mc-red", "light_purple": "mc-light-purple",
+        "yellow": "mc-yellow", "white": "mc-white"
+    };
+
+    function flattenMCTextComponent(component, parentStyles = {}) {
+        const parts = [];
+        if (typeof component === "string") {
+            try { component = JSON.parse(component); }
+            catch { return [{ text: component }]; }
+        }
+        if (!component || typeof component !== "object") return [];
+        const currentStyles = { ...parentStyles };
+        if (component.color !== undefined) currentStyles.color = component.color;
+        if (component.bold !== undefined) currentStyles.bold = component.bold;
+        if (component.italic !== undefined) currentStyles.italic = component.italic;
+        if (component.underlined !== undefined) currentStyles.underlined = component.underlined;
+        if (component.obfuscated !== undefined) currentStyles.obfuscated = component.obfuscated;
+        if (component.text && component.text !== "") parts.push({ text: component.text, ...currentStyles });
+        if (component.extra && Array.isArray(component.extra)) {
+            for (const child of component.extra) parts.push(...flattenMCTextComponent(child, currentStyles));
+        }
+        return parts;
+    }
+
+    function convertMCLineToHTML(line) {
+        const parts = flattenMCTextComponent(line);
+        if (!parts.length) return "";
+        let html = "";
+        for (const part of parts) {
+            let text = part.text, styles = "", colorClass = "";
+            if (part.color && ColorCodes[part.color]) colorClass += ColorCodes[part.color];
+            else if (part.color) styles += `color:${part.color};`;
+            if (part.bold) styles += "font-weight:bold;";
+            if (part.italic) styles += "font-style:italic;";
+            if (part.underlined) styles += "text-decoration:underline;";
+            if (part.obfuscated) text = `<span class="mc-obfuscated">${text}</span>`;
+            html += `<span class="${colorClass}" style="${styles}">${text}</span>`;
+        }
+        const tempDiv = document.createElement('div');
+        tempDiv.innerHTML = html;
+        return tempDiv.textContent.trim() ? html : "";
+    }
+
+    function convertMCLineToHumanReadable(line) {
+        return flattenMCTextComponent(line).map(p => p.text).join("");
+    }
+
+    function UpdatePreview() {
+        try {
+            const rawData = JSON.parse(rawDataTextarea.value);
+            const itemName = rawData.components?.["minecraft:custom_name"];
+            const finalItemNameHTML = itemName ? convertMCLineToHTML(itemName) : "";
+            const finalItemNameHuman = itemName ? convertMCLineToHumanReadable(itemName).replaceAll("§", "").replaceAll("&", "") : "";
+
+            const ItemLoreHTML = [], ItemLoreHuman = [];
+            if (rawData.components?.["minecraft:lore"]) {
+                for (const loreLine of rawData.components["minecraft:lore"]) {
+                    ItemLoreHTML.push(convertMCLineToHTML(loreLine));
+                    ItemLoreHuman.push(convertMCLineToHumanReadable(loreLine).replaceAll("§", "").replaceAll("&", ""));
+                }
+            }
+
+            const Unbreakable = rawData.components && ("minecraft:unbreakable" in rawData.components);
+            let finalHTML = `<div>${finalItemNameHTML}</div>`;
+            for (const line of ItemLoreHTML) finalHTML += `<div>${line || "&nbsp;"}</div>`;
+            if (Unbreakable) finalHTML += `<div><span class="mc-blue">Unbreakable</span></div>`;
+            finalHTML += `<div><span class='mc-dark-gray'>${rawData.id}</span></div>`;
+
+            let finalHuman = `${finalItemNameHuman} ${ItemLoreHuman.join(" ")}`;
+            if (Unbreakable) finalHuman += " Unbreakable";
+            finalHuman += ` ${rawData.id}`;
+
+            document.getElementById("itemPreview").innerHTML = finalHTML;
+            document.getElementById("RawData").value = JSON.stringify(rawData);
+            document.getElementById("HumanData").value = finalHuman;
+            document.getElementById("HTMLData").value = finalHTML;
+        } catch (e) {
+            // Wait until JSON is valid while typing
+        }
+    }
+
+</script>
 {% endblock %}

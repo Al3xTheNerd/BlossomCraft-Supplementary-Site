@@ -10,17 +10,20 @@ from pathlib import Path
 from core.MiscellaneousItemList import bp
 from core.Configuration.decorators import has_permission
 from core.Configuration.models import uploadLog, Queue
+from core.Configuration.models.tag import Tag, sync_entity_tags
 from core.utils import intParser
 from core.extensions import db
 from core.MiscellaneousItemList.models import MiscellaneousItem, MiscellaneousGroup
 from core.MiscellaneousItemList.utils import currentItemsByGroup, currentGroupData
 from core.config import validMiscGroupTypes
 
+
 @bp.route('/admin/additem', methods=['POST', 'GET'])
 @bp.route('/admin/additem/<queueID>', methods=['POST', 'GET'])
 @has_permission("view_add_misc_item")
-def AddMiscItem(queueID = None):
+def AddMiscItem(queueID=None):
     formattedGroups = currentGroupData()
+    available_tags = Tag.query.filter(Tag.scope.in_(["both", "misc"])).order_by(func.lower(Tag.name)).all()
     rawData = None
     if queueID:
         queue: Queue = Queue.query.filter(Queue.id == queueID).one()
@@ -36,35 +39,50 @@ def AddMiscItem(queueID = None):
         newItem.ItemHuman = form["HumanData"]
         newItem.ItemHTML = form["HTMLData"]
         newItem.ImageType = None
+        selected_tag_ids = request.form.getlist("tags")
+        selected_tags = (
+            Tag.query.filter(Tag.id.in_(selected_tag_ids)).order_by(func.lower(Tag.name)).all()
+            if selected_tag_ids
+            else []
+        )
         try:
             newItem.ItemOrder = (db.session.query(func.max(MiscellaneousItem.ItemOrder)).scalar() + 1)
-        except:
+        except Exception:
             newItem.ItemOrder = 1
         try:
             db.session.add(newItem)
+            db.session.flush()
+            sync_entity_tags(newItem, selected_tags, scope="misc")
             db.session.commit()
             uploadLog(current_user, "Misc Item", f"{newItem.ItemName} added to db.", newItem.ItemOrder)
-            
+
             if queueID:
                 queue: Queue = Queue.query.filter(Queue.id == queueID).one()
                 if platform == "win32":
                     oldLoc = Path(f"core/_Shared/static/images/Queue/{queue.id}.{queue.Extension}")
                     newLoc = Path(f"core/_Shared/static/images/Misc_Icons/{newItem.id}.{queue.Extension}")
                 else:
-                    oldLoc = Path(f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Queue/{queue.id}.{queue.Extension}")
-                    newLoc = Path(f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Misc_Icons/{newItem.id}.{queue.Extension}")
+                    oldLoc = Path(
+                        f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Queue/{queue.id}.{queue.Extension}")
+                    newLoc = Path(
+                        f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Misc_Icons/{newItem.id}.{queue.Extension}")
                 newItem.ImageType = queue.Extension
                 db.session.delete(queue)
                 oldLoc.rename(newLoc)
                 db.session.commit()
-            
-            flash(f"{newItem.ItemNameHTML} added to {formattedGroups[int(newItem.GroupID)]['GroupName']} ({MiscellaneousItem.query.filter(MiscellaneousItem.GroupID == newItem.GroupID).count()})", "dark") # type: ignore
+
+            flash(
+                f"{newItem.ItemNameHTML} added to {formattedGroups[int(newItem.GroupID)]['GroupName']} ({MiscellaneousItem.query.filter(MiscellaneousItem.GroupID == newItem.GroupID).count()})",
+                "dark")  # type: ignore
             if queueID: return redirect(url_for("Configuration.ViewQueue"))
         except Exception as e:
+            db.session.rollback()
             flash(f"Someting went wrong ({e})", "dark")
     return render_template("MiscellaneousItemList/admin/addItem.html",
-                           currentGroups = formattedGroups,
-                           rawData = rawData)
+                           currentGroups=formattedGroups,
+                           availableTags=available_tags,
+                           rawData=rawData)
+
 
 @bp.route('/admin/itemlist', methods=['POST', 'GET']) # type: ignore
 @has_permission("view_misc_item_list")
@@ -130,63 +148,83 @@ def MiscGroupOrder():
 @has_permission("view_edit_misc_item")
 def ManageMiscItem(itemID):
     formattedGroups = currentGroupData()
-    item: MiscellaneousItem = MiscellaneousItem.query.filter_by(id = itemID).one()
+    available_tags = Tag.query.filter(Tag.scope.in_(["both", "misc"])).order_by(func.lower(Tag.name)).all()
+    item: MiscellaneousItem | None = MiscellaneousItem.query.filter_by(id=itemID).first()
     if not item:
         flash("Could Not Find Item.", "warning")
         return redirect(url_for("MiscellaneousItemList.MiscItemList"))
-    else:
-        if request.method == 'POST':
-            if "FileForm" in request.form.to_dict():
-                # check if the post request has the file part
-                if 'file' not in request.files:
-                    flash('No file part')
-                    return redirect(request.url)
-                file = request.files['file']
-                # If the user does not select a file, the browser submits an
-                # empty file without a filename.
-                if file.filename == '':
-                    flash('No selected file')
-                    return redirect(request.url)
-                
-                if file and file.filename:
-                    if file.filename.endswith(".png"):
-                        filename = f"{itemID}.png"
-                        item.ImageType = "png"
-                    elif file.filename.endswith(".gif"):
-                        filename = f"{itemID}.gif"
-                        item.ImageType = "gif"
+
+    if request.method == 'POST':
+        if "FileForm" in request.form.to_dict():
+            if 'file' not in request.files:
+                flash('No file part')
+                return redirect(request.url)
+            file = request.files['file']
+            if file.filename == '':
+                flash('No selected file')
+                return redirect(request.url)
+
+            if file and file.filename:
+                if file.filename.endswith(".png"):
+                    filename = f"{itemID}.png"
+                    item.ImageType = "png"
+                elif file.filename.endswith(".gif"):
+                    filename = f"{itemID}.gif"
+                    item.ImageType = "gif"
+                else:
+                    filename = None
+                if filename:
+                    if platform == "win32":
+                        loc = "core/_Shared/static/images/Misc_Icons/"
                     else:
-                        filename = None
-                    if filename:
-                        if platform == "win32":
-                            loc = f"core/_Shared/static/images/Misc_Icons/"
-                        else:
-                            loc = f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Misc_Icons/"
-                        
-                        db.session.commit()
-                        file.save(os.path.join(loc, filename))
-                        uploadLog(current_user, "Misc Item", "icon image uploaded.", itemID)
-                        flash("Image saved successfully.")
-            else:
-                old = item.to_dict("*")
-                item.GroupID = request.form.get("Group", item.GroupID)
-                item.Notes = request.form.get("Notes", item.Notes)
-                item.ItemName = request.form.get("ItemName", item.ItemName)
-                new = item.to_dict("*")
-                db.session.commit()
-                for key in old.keys():
-                    if old[key] != new[key]:
-                        uploadLog(current_user, "Misc Item", f"{item.ItemName} | {key} | '{old[key]}'-->'{new[key]}'.", item.id)
-                    
-                flash(f"{item.ItemNameHTML} updated successfully!", "dark")
-    return render_template("MiscellaneousItemList/admin/manageItem.html", 
-                           item = item,
-                           currentGroups = formattedGroups)
-        
+                        loc = "/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Misc_Icons/"
+
+                    db.session.commit()
+                    file.save(os.path.join(loc, filename))
+                    uploadLog(current_user, "Misc Item", "icon image uploaded.", itemID)
+                    flash("Image saved successfully.")
+        else:
+            old = item.to_dict("*")
+            old_tags = sorted([t.name for t in item.tags])
+            item.GroupID = request.form.get("Group", item.GroupID)
+            item.Notes = request.form.get("Notes", item.Notes)
+            item.ItemName = request.form.get("ItemName", item.ItemName)
+            item.RawData = request.form.get("RawData", item.RawData)
+            item.ItemHuman = request.form.get("HumanData", item.ItemHuman)
+            item.ItemHTML = request.form.get("HTMLData", item.ItemHTML)
+
+            selected_tag_ids = request.form.getlist("tags")
+            selected_tags = (
+                Tag.query.filter(Tag.id.in_(selected_tag_ids)).order_by(func.lower(Tag.name)).all()
+                if selected_tag_ids
+                else []
+            )
+            sync_entity_tags(item, selected_tags, scope="misc")
+
+            new = item.to_dict("*")
+            new_tags = sorted([t.name for t in item.tags])
+            db.session.commit()
+            for key in old.keys():
+                if old[key] != new[key]:
+                    uploadLog(current_user, "Misc Item", f"{item.ItemName} | {key} | '{old[key]}'-->'{new[key]}'.",
+                              item.id)
+            if old_tags != new_tags:
+                uploadLog(current_user, "Misc Item", f"{item.ItemName} | tags | '{old_tags}'-->'{new_tags}'.", item.id)
+
+            flash(f"{item.ItemNameHTML} updated successfully!", "dark")
+
+    return render_template(
+        "MiscellaneousItemList/admin/manageItem.html",
+        item=item,
+        currentGroups=formattedGroups,
+        availableTags=available_tags,
+    )
+
+
 @bp.route('/admin/deleteitem/<itemID>', methods=['GET', 'POST'])
 @has_permission("delete_misc_item")
 def DeleteMiscItem(itemID):
-    item: MiscellaneousItem = MiscellaneousItem.query.filter_by(id = itemID).one()
+    item: MiscellaneousItem = MiscellaneousItem.query.filter_by(id = itemID).first()
     if not item:
         flash("Could Not Find Item.", "warning")
         return redirect(url_for("MiscellaneousItemList.MiscItemList"))

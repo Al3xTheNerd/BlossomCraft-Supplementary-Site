@@ -12,18 +12,71 @@ from core.ItemListing import bp
 from core.utils import intParser
 from core.Configuration.decorators import has_permission
 from core.Configuration.models import uploadLog, Queue
+from core.Configuration.models.tag import Tag, sync_entity_tags
 from core.ItemListing.models import Crate, Item, Set
 from core.ItemListing.utils import verifyCrate, currentItemsByCrate, currentCrateData
 from core.MiscellaneousItemList.models import MiscellaneousGroup
 from core.extensions import db
 
 
+def _get_crate_tag_names() -> list:
+    db_tags = [
+        t.name
+        for t in Tag.query.filter(Tag.scope.in_(["both", "crate"]))
+        .order_by(func.lower(Tag.name))
+        .all()
+    ]
+    return db_tags if db_tags else config.validTags
+
+
+def _build_set_items_by_crate():
+    sortedItems = {}
+    idToCrateList = {}
+    items: List[Item] = Item.query.order_by(Item.ItemOrder).all()
+    crateList: List[Crate] = Crate.query.order_by(Crate.id).all()
+
+    for crate in crateList:
+        for item in items:
+            rel_names = [t.name for t in getattr(item, "tags", []) if getattr(t, "name", None)]
+            legacy_names = [
+                tag
+                for tag in [
+                    item.TagPrimary,
+                    item.TagSecondary,
+                    item.TagTertiary,
+                    item.TagQuaternary,
+                    item.TagQuinary,
+                    item.TagSenary,
+                    item.TagSeptenary,
+                ]
+                if tag
+            ]
+            combined_tags = rel_names if rel_names else legacy_names
+            if any((t or "").strip().lower() == "repeat appearance" for t in combined_tags):
+                continue
+
+            formattedItem = {
+                "Name": item.ItemNameHTML,
+                "id": item.id,
+                "Tags": combined_tags,
+            }
+            if int(item.CrateID) == int(crate.id):
+                if crate.CrateName in sortedItems:
+                    idToCrateList[crate.CrateName].append(item.id)
+                    sortedItems[crate.CrateName].append(formattedItem)
+                else:
+                    idToCrateList[crate.CrateName] = [item.id]
+                    sortedItems[crate.CrateName] = [formattedItem]
+
+    return sortedItems, idToCrateList
+
 
 @bp.route('/admin/additem', methods=['POST', 'GET'])
 @bp.route('/admin/additem/<queueID>', methods=['POST', 'GET'])
 @has_permission("view_add_item")
-def AddItem(queueID = None):
+def AddItem(queueID=None):
     formattedCrates = currentCrateData()
+    available_tags = Tag.query.filter(Tag.scope.in_(["both", "crate"])).order_by(func.lower(Tag.name)).all()
     rawData = None
     if queueID:
         queue: Queue = Queue.query.filter(Queue.id == queueID).one()
@@ -32,13 +85,10 @@ def AddItem(queueID = None):
         form = request.form.to_dict()
         newItem = Item()
         newItem.CrateID = form["Crate"]
-        newItem.TagPrimary = form["PrimaryTag"]
-        newItem.TagSecondary = form["SecondaryTag"]
-        newItem.TagTertiary = form["TertiaryTag"]
-        newItem.TagQuaternary = form["QuaternaryTag"]
-        newItem.TagQuinary = form["QuinaryTag"]
-        newItem.TagSenary = form["SenaryTag"]
-        newItem.TagSeptenary = form["SeptenaryTag"]
+        selected_tag_ids = request.form.getlist("tags")
+        selected_tags = Tag.query.filter(Tag.id.in_(selected_tag_ids)).order_by(
+            func.lower(Tag.name)).all() if selected_tag_ids else []
+
         newItem.WinPercentage = form["WinPercentage"]
         newItem.RarityHuman = form["Rarity"]
         newItem.RarityHTML = form["RarityHTML"]
@@ -49,63 +99,79 @@ def AddItem(queueID = None):
         newItem.ItemHuman = form["HumanData"]
         newItem.ItemHTML = form["HTMLData"]
         newItem.ImageType = None
-        itemTags = set([newItem.TagPrimary, newItem.TagSecondary, newItem.TagTertiary, newItem.TagQuaternary, newItem.TagQuinary, newItem.TagSenary, newItem.TagSeptenary])
-        if len(itemTags.intersection(set(["Pickaxe", "Axe", "Hoe", "Shovel", "Shears"]))) > 0:
-            itemNBT = json.loads(newItem.RawData)
-            if "components" in itemNBT:
-                if "minecraft:enchantments" in itemNBT["components"]:
-                    if "minecraft:efficiency" in itemNBT["components"]["minecraft:enchantments"]:
-                        newItem.EfficiencyLevel = itemNBT["components"]["minecraft:enchantments"]["minecraft:efficiency"]
-                if "minecraft:attribute_modifiers" in itemNBT["components"]:
-                    if "modifiers" in itemNBT["components"]["minecraft:attribute_modifiers"]:
-                        for modifier in itemNBT["components"]["minecraft:attribute_modifiers"]["modifiers"]:
-                            if modifier["type"] == "minecraft:submerged_mining_speed":
-                                newItem.SubmergedMiningSpeedAttribute = modifier["amount"]
+
         try:
             newItem.ItemOrder = (db.session.query(func.max(Item.ItemOrder)).scalar() + 1)
-        except:
+        except Exception:
             newItem.ItemOrder = 1
+
         try:
             db.session.add(newItem)
+            db.session.flush()
+            synced_tags = sync_entity_tags(newItem, selected_tags, scope="crate")
+
+            itemTags = set(t.name for t in synced_tags)
+            if len(itemTags.intersection(set(["Pickaxe", "Axe", "Hoe", "Shovel", "Shears"]))) > 0 and newItem.RawData:
+                itemNBT = json.loads(newItem.RawData)
+                if "components" in itemNBT:
+                    if "minecraft:enchantments" in itemNBT["components"]:
+                        if "minecraft:efficiency" in itemNBT["components"]["minecraft:enchantments"]:
+                            newItem.EfficiencyLevel = itemNBT["components"]["minecraft:enchantments"][
+                                "minecraft:efficiency"]
+                    if "minecraft:attribute_modifiers" in itemNBT["components"]:
+                        if "modifiers" in itemNBT["components"]["minecraft:attribute_modifiers"]:
+                            for modifier in itemNBT["components"]["minecraft:attribute_modifiers"]["modifiers"]:
+                                if modifier["type"] == "minecraft:submerged_mining_speed":
+                                    newItem.SubmergedMiningSpeedAttribute = modifier["amount"]
+
             db.session.commit()
             uploadLog(current_user, "Item", f"{newItem.ItemName} added to db.", newItem.ItemOrder)
-            
+
             if queueID:
                 queue: Queue = Queue.query.filter(Queue.id == queueID).one()
                 if platform == "win32":
                     oldLoc = Path(f"core/_Shared/static/images/Queue/{queue.id}.{queue.Extension}")
                     newLoc = Path(f"core/_Shared/static/images/Icons/{newItem.id}.{queue.Extension}")
                 else:
-                    oldLoc = Path(f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Queue/{queue.id}.{queue.Extension}")
-                    newLoc = Path(f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Icons/{newItem.id}.{queue.Extension}")
+                    oldLoc = Path(
+                        f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Queue/{queue.id}.{queue.Extension}")
+                    newLoc = Path(
+                        f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Icons/{newItem.id}.{queue.Extension}")
                 newItem.ImageType = queue.Extension
                 db.session.delete(queue)
                 oldLoc.rename(newLoc)
                 db.session.commit()
-            
-            flash(f"{newItem.ItemNameHTML} added to {formattedCrates[int(newItem.CrateID)]['CrateName']} ({Item.query.filter(Item.CrateID == newItem.CrateID).count()})", "dark") # type: ignore
-            if queueID: return redirect(url_for("Configuration.ViewQueue"))
-        except Exception as e:
-            flash(f"Someting went wrong ({e})", "dark")
-    return render_template("ItemListing/admin/addItem.html", 
-                           validTags = config.validTags,
-                           currentCrates = formattedCrates,
-                           rawData = rawData)
 
-@bp.route('/admin/itemlist', methods=['POST', 'GET']) # type: ignore
+            flash(
+                f"{newItem.ItemNameHTML} added to {formattedCrates[int(newItem.CrateID)]['CrateName']} ({Item.query.filter(Item.CrateID == newItem.CrateID).count()})",
+                "dark")  # type: ignore
+            if queueID:
+                return redirect(url_for("Configuration.ViewQueue"))
+        except Exception as e:
+            db.session.rollback()
+            flash(f"Someting went wrong ({e})", "dark")
+    return render_template("ItemListing/admin/addItem.html",
+                           validTags=_get_crate_tag_names(),
+                           availableTags=available_tags,
+                           currentCrates=formattedCrates,
+                           rawData=rawData)
+
+
+@bp.route('/admin/itemlist', methods=['POST', 'GET'])  # type: ignore
 @has_permission("view_item_list")
 def ItemList():
     currentItems = currentItemsByCrate()
-    return render_template('ItemListing/admin/itemList.html', currentItems = currentItems)
+    return render_template('ItemListing/admin/itemList.html', currentItems=currentItems)
 
-@bp.route('/admin/itemorder', methods=['GET', 'POST']) # type: ignore
+
+@bp.route('/admin/itemorder', methods=['GET', 'POST'])  # type: ignore
 @has_permission("view_reorder_items")
 def ItemOrder():
     items: List[Item] = Item.query.order_by(Item.ItemOrder).all()
     if not items:
         flash('No items in database.', "dark")
         return redirect(url_for("ItemListing.AddItem"))
-    
+
     if request.method == 'POST':
         forms = request.form.to_dict()
         ItemOrders = json.loads(forms["ItemOrder"], object_hook=intParser)
@@ -123,31 +189,30 @@ def ItemOrder():
         items: List[Item] = Item.query.order_by(Item.ItemOrder).all()
         flash(str(changes), "dark")
 
-    return render_template('ItemListing/admin/itemOrder.html', currentItems = items)
+    return render_template('ItemListing/admin/itemOrder.html', currentItems=items)
 
-@bp.route('/admin/manageitem/<itemID>', methods=['GET', 'POST']) # type: ignore
+
+@bp.route('/admin/manageitem/<itemID>', methods=['GET', 'POST'])  # type: ignore
 @has_permission("view_edit_item")
 def ManageItem(itemID):
     formattedCrates = currentCrateData()
     currentMiscGroups = MiscellaneousGroup.query.order_by(MiscellaneousGroup.GroupOrder.desc()).all()
-    item: Item = Item.query.filter_by(id = itemID).one()
+    available_tags = Tag.query.filter(Tag.scope.in_(["both", "crate"])).order_by(func.lower(Tag.name)).all()
+    item: Item = Item.query.filter_by(id=itemID).one_or_none()
     if not item:
         flash("Could Not Find Item.", "warning")
         return redirect(url_for("ItemListing.ItemList"))
     else:
         if request.method == 'POST':
             if "FileForm" in request.form.to_dict():
-                # check if the post request has the file part
                 if 'file' not in request.files:
                     flash('No file part')
                     return redirect(request.url)
                 file = request.files['file']
-                # If the user does not select a file, the browser submits an
-                # empty file without a filename.
                 if file.filename == '':
                     flash('No selected file')
                     return redirect(request.url)
-                
+
                 if file and file.filename:
                     if file.filename.endswith(".png"):
                         filename = f"{itemID}.png"
@@ -159,10 +224,10 @@ def ManageItem(itemID):
                         filename = None
                     if filename:
                         if platform == "win32":
-                            loc = f"core/_Shared/static/images/Icons/"
+                            loc = "core/_Shared/static/images/Icons/"
                         else:
-                            loc = f"/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Icons/"
-                        
+                            loc = "/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Icons/"
+
                         db.session.commit()
                         file.save(os.path.join(loc, filename))
                     uploadLog(current_user, "Item", "icon image uploaded.", itemID)
@@ -170,55 +235,62 @@ def ManageItem(itemID):
             else:
                 if isinstance(item, Item):
                     old = item.to_dict("*")
+                    old_tags = sorted([t.name for t in item.tags])
                     item.CrateID = request.form.get("Crate", item.CrateID)
-                    item.TagPrimary = request.form.get("PrimaryTag", item.TagPrimary)
-                    item.TagSecondary = request.form.get("SecondaryTag", item.TagSecondary)
-                    item.TagTertiary = request.form.get("TertiaryTag", item.TagTertiary)
-                    item.TagQuaternary = request.form.get("QuaternaryTag", item.TagQuaternary)
-                    item.TagQuinary = request.form.get("QuinaryTag", item.TagQuinary)
-                    item.TagSenary = request.form.get("SenaryTag", item.TagSenary)
-                    item.TagSeptenary = request.form.get("SeptenaryTag", item.TagSeptenary)
+
+                    if current_user.has_permission("edit_item_tags"):
+                        selected_tag_ids = request.form.getlist("tags")
+                        selected_tags = Tag.query.filter(Tag.id.in_(selected_tag_ids)).order_by(
+                            func.lower(Tag.name)).all() if selected_tag_ids else []
+                        sync_entity_tags(item, selected_tags, scope="crate")
+
                     item.WinPercentage = request.form.get("WinPercentage", item.WinPercentage)
                     item.RarityHuman = request.form.get("Rarity", item.RarityHuman)
                     item.RarityHTML = request.form.get("RarityHTML", item.RarityHTML)
                     item.Notes = request.form.get("Notes", item.Notes)
                     item.ItemName = request.form.get("ItemName", item.ItemName)
                     item.ItemNameHTML = request.form.get("ItemNameHTML", item.ItemNameHTML)
-                    
+
                     item.RawData = request.form.get("RawData", item.RawData)
                     item.ItemHuman = request.form.get("HumanData", item.ItemHuman)
                     item.ItemHTML = request.form.get("HTMLData", item.ItemHTML)
-                    
+
                     if request.form.get("Submerged", item.SubmergedMiningSpeedAttribute) == "None":
                         item.SubmergedMiningSpeedAttribute = None
                     else:
-                        item.SubmergedMiningSpeedAttribute = float(request.form.get("Submerged", item.SubmergedMiningSpeedAttribute))
-                        
+                        item.SubmergedMiningSpeedAttribute = float(
+                            request.form.get("Submerged", item.SubmergedMiningSpeedAttribute))
+
                     if request.form.get("Efficiency", item.EfficiencyLevel) == "None":
                         item.EfficiencyLevel = None
                     else:
                         item.EfficiencyLevel = int(request.form.get("Efficiency", item.EfficiencyLevel))
-                    
-                    
-                    
+
                     item.ConnectedItems = request.form.get("ConnectedItems", item.ConnectedItems)
                     new = item.to_dict("*")
+                    new_tags = sorted([t.name for t in item.tags])
                     db.session.commit()
                     for key in old.keys():
                         if old[key] != new[key]:
-                            uploadLog(current_user, "Item", f"{item.ItemName} | {key} | '{old[key]}'-->'{new[key]}'.", item.id)
-                        
+                            uploadLog(current_user, "Item", f"{item.ItemName} | {key} | '{old[key]}'-->'{new[key]}'.",
+                                      item.id)
+                    if old_tags != new_tags:
+                        uploadLog(current_user, "Item", f"{item.ItemName} | tags | '{old_tags}'-->'{new_tags}'.",
+                                  item.id)
+
                     flash(f"{item.ItemNameHTML} updated successfully!", "dark")
-    return render_template("ItemListing/admin/manageItem.html", 
-                           item = item,
-                           validTags = config.validTags,
-                           currentCrates = formattedCrates,
-                           currentMiscGroups = currentMiscGroups)
-        
-@bp.route('/admin/deleteitem/<itemID>', methods=['GET', 'POST']) # type: ignore
+    return render_template("ItemListing/admin/manageItem.html",
+                           item=item,
+                           validTags=_get_crate_tag_names(),
+                           availableTags=available_tags,
+                           currentCrates=formattedCrates,
+                           currentMiscGroups=currentMiscGroups)
+
+
+@bp.route('/admin/deleteitem/<itemID>', methods=['GET', 'POST'])  # type: ignore
 @has_permission("delete_item")
 def DeleteItem(itemID):
-    item: Item = Item.query.filter_by(id = itemID).one()
+    item: Item = Item.query.filter_by(id=itemID).one_or_none()
     if not item:
         flash("Could Not Find Item.", "warning")
         return redirect(url_for("ItemListing.ItemList"))
@@ -227,10 +299,11 @@ def DeleteItem(itemID):
         db.session.commit()
         flash(f"Item #{itemID} - {item.ItemNameHTML} deleted successfully.", "dark")
         uploadLog(current_user, "Item", f"{item.ItemName} deleted from db.", None)
-    except:
+    except Exception:
         db.session.rollback()
         flash(f"Error deleteing #{item.id} - {item.ItemNameHTML}")
     return redirect(url_for("ItemListing.ItemList"))
+
 
 @bp.route('/admin/managecrates', methods=['POST', 'GET'])
 @has_permission("view_manage_crate")
@@ -239,13 +312,14 @@ def ManageCrates():
     if request.method == 'POST':
         forms = request.form.to_dict()
         if "New" in forms and verifyCrate(forms) and current_user.has_permission("create_crate"):
-            newCrate = Crate(CrateName=forms["CrateName"], ReleaseDate=forms["ReleaseDate"], URLTag=forms["CrateTag"], CrateType=forms["CrateType"]) # type: ignore
+            newCrate = Crate(CrateName=forms["CrateName"], ReleaseDate=forms["ReleaseDate"], URLTag=forms["CrateTag"],
+                             CrateType=forms["CrateType"])  # type: ignore
             db.session.add(newCrate)
             db.session.commit()
-            uploadLog(current_user, "Crate", f"added to db..", newCrate.id)
+            uploadLog(current_user, "Crate", "added to db..", newCrate.id)
             queries += 1
         if "Edit" in forms and verifyCrate(forms) and current_user.has_permission("edit_crate_existing"):
-            crateToEdit: Crate = Crate.query.filter_by(id = forms['crate']).one()
+            crateToEdit: Crate = Crate.query.filter_by(id=forms['crate']).one()
             old = crateToEdit.to_dict(["*"])
             crateToEdit.CrateName = forms['CrateName']
             crateToEdit.ReleaseDate = forms['ReleaseDate']
@@ -253,7 +327,7 @@ def ManageCrates():
             crateToEdit.CrateType = forms["CrateType"]
             new = crateToEdit.to_dict(["*"])
             db.session.commit()
-            
+
             for key in old.keys():
                 if old[key] != new[key]:
                     uploadLog(current_user, "Crate", f"{key} | '{old[key]}'-->'{new[key]}'.", crateToEdit.id)
@@ -265,22 +339,24 @@ def ManageCrates():
                 Crate.query.filter_by(id=forms['crate']).delete()
                 itemsToDelete = Item.query.filter(Item.CrateID == forms["crate"]).all()
                 db.session.execute(
-                    db.delete(Item).filter_by(CrateID = forms["crate"])
+                    db.delete(Item).filter_by(CrateID=forms["crate"])
                 )
                 db.session.commit()
-                uploadLog(current_user, "Crate", f"{cratename} deleted from db.", None) # type: ignore
+                uploadLog(current_user, "Crate", f"{cratename} deleted from db.", None)  # type: ignore
                 if itemsToDelete:
                     for item in itemsToDelete:
-                        uploadLog(current_user, "Item", f"{item.ItemName} deleted from db with {crate.CrateName}.", None) # type: ignore
+                        uploadLog(current_user, "Item", f"{item.ItemName} deleted from db with {crate.CrateName}.",
+                                  None)  # type: ignore
                 queries += 1
             if queries == 0:
                 flash("Something Went Wrong.", "dark")
     formattedCrates = currentCrateData()
     queries += 1
 
-    return render_template("ItemListing/admin/manageCrates.html", currentCrates = formattedCrates)
+    return render_template("ItemListing/admin/manageCrates.html", currentCrates=formattedCrates)
 
-@bp.route('/admin/setManagement', methods=['GET', 'POST']) # type: ignore
+
+@bp.route('/admin/setManagement', methods=['GET', 'POST'])  # type: ignore
 @has_permission("view_set_management")
 def SetManagement():
     sets: List[Set] = Set.query.order_by(Set.SetOrder).all()
@@ -290,19 +366,20 @@ def SetManagement():
         forms = request.form.to_dict()
         ItemOrders = json.loads(forms["ItemOrder"], object_hook=intParser)
         changes = 0
-        for set in sets:
-            oldItemOrder = set.SetOrder
-            newItemOrder = ItemOrders[set.id]
+        for s in sets:
+            oldItemOrder = s.SetOrder
+            newItemOrder = ItemOrders[s.id]
             if oldItemOrder == newItemOrder:
                 pass
             else:
                 changes += 1
-                set.SetOrder = ItemOrders[set.id]
+                s.SetOrder = ItemOrders[s.id]
         db.session.commit()
         uploadLog(current_user, "Set", f"{changes} sets reordered.", None)
         sets: List[Set] = Set.query.order_by(Set.SetOrder).all()
         flash(str(changes), "dark")
-    return render_template('ItemListing/admin/setOrder.html', currentSets = sets)
+    return render_template('ItemListing/admin/setOrder.html', currentSets=sets)
+
 
 @bp.route('/admin/setMaker', methods=('GET', 'POST'))
 @has_permission("create_new_set")
@@ -315,41 +392,29 @@ def SetMaker():
         if len(code) < 2:
             flash("Set must have at least two items to create.")
         else:
-            new_entry = Set(ItemList = str(code), Type = type, Name = name, SetDescription = description) # type: ignore
+            new_entry = Set(ItemList=str(code), Type=type, Name=name, SetDescription=description)  # type: ignore
             try:
                 new_entry.SetOrder = (db.session.query(func.max(Set.SetOrder)).scalar() + 1)
-            except:
+            except Exception:
                 new_entry.SetOrder = 1
-            
+
             db.session.add(new_entry)
             db.session.commit()
             uploadLog(current_user, "Set", f"{new_entry.Name} added to db.", new_entry.SetOrder)
             setItems = Item.query.filter(Item.id.in_(code)).all()
             itemStrings = [item.ItemNameHTML for item in setItems]
-            flash(f"Set <code>{name}</code>(<code>{type}</code>) with items <code>{str(itemStrings)}</code> created successfully.")
+            flash(
+                f"Set <code>{name}</code>(<code>{type}</code>) with items <code>{str(itemStrings)}</code> created successfully.")
 
-    sortedItems = {}
-    idToCrateList = {}
-    items: List[Item] = Item.query.filter(
-        not_(or_(col.contains("Repeat Appearance") for col in [Item.TagPrimary, Item.TagSecondary, Item.TagTertiary, Item.TagQuaternary, Item.TagQuinary, Item.TagSenary, Item.TagSeptenary])) #type:ignore
-    ).all()
-    
-    crateList: List[Crate] = Crate.query.order_by(Crate.id).all()
-    for crate in crateList:
-        for item in items:
-            formattedItem = {
-                "Name" : item.ItemNameHTML,
-                "id" : item.id,
-                "Tags" : [tag for tag in [item.TagPrimary, item.TagSecondary, item.TagTertiary, item.TagQuaternary, item.TagQuinary, item.TagSeptenary, item.TagSenary] if tag]
-            }
-            if int(item.CrateID) == int(crate.id):
-                if crate.CrateName in sortedItems:
-                    idToCrateList[crate.CrateName].append(item.id)
-                    sortedItems[crate.CrateName].append(formattedItem)
-                else:
-                    idToCrateList[crate.CrateName] = [item.id]
-                    sortedItems[crate.CrateName] = [formattedItem]
-    return render_template("ItemListing/admin/setMaker.html", sortedItems = sortedItems, idCrateList = idToCrateList, validTags = config.validTags, page="newtracker")
+    sortedItems, idToCrateList = _build_set_items_by_crate()
+    return render_template(
+        "ItemListing/admin/setMaker.html",
+        sortedItems=sortedItems,
+        idCrateList=idToCrateList,
+        validTags=_get_crate_tag_names(),
+        page="newtracker",
+    )
+
 
 @bp.route('/admin/setEditor/<setID>', methods=('GET', 'POST'))
 @has_permission("edit_set")
@@ -378,51 +443,41 @@ def EditSet(setID):
                     uploadLog(current_user, "Set", f"{setp.Name} | {key} | '{old[key]}'-->'{new[key]}'.", setp.id)
             flash(f"Set <code>{name}</code>(<code>{type}</code>) with items {str(code)} updates successfully.")
 
-    sortedItems = {}
-    idToCrateList = {}
-    items: List[Item] = Item.query.filter(
-        not_(or_(col.contains("Repeat Appearance") for col in [Item.TagPrimary, Item.TagSecondary, Item.TagTertiary, Item.TagQuaternary, Item.TagQuinary, Item.TagSenary, Item.TagSeptenary])) #type:ignore
-    ).all()
-    
-    crateList: List[Crate] = Crate.query.order_by(Crate.id).all()
-    for crate in crateList:
-        for item in items:
-            formattedItem = {
-                "Name" : item.ItemNameHTML,
-                "id" : item.id,
-                "Tags" : [tag for tag in [item.TagPrimary, item.TagSecondary, item.TagTertiary, item.TagQuaternary, item.TagQuinary, item.TagSeptenary, item.TagSenary] if tag]
-            }
-            if int(item.CrateID) == int(crate.id):
-                if crate.CrateName in sortedItems:
-                    idToCrateList[crate.CrateName].append(item.id)
-                    sortedItems[crate.CrateName].append(formattedItem)
-                else:
-                    idToCrateList[crate.CrateName] = [item.id]
-                    sortedItems[crate.CrateName] = [formattedItem]
-    return render_template("ItemListing/admin/editSet.html", sortedItems = sortedItems, idCrateList = idToCrateList, validTags = config.validTags, page="newtracker", oldSet = setp)
+    sortedItems, idToCrateList = _build_set_items_by_crate()
+    return render_template(
+        "ItemListing/admin/editSet.html",
+        sortedItems=sortedItems,
+        idCrateList=idToCrateList,
+        validTags=_get_crate_tag_names(),
+        page="newtracker",
+        oldSet=setp,
+    )
 
-@bp.route('/admin/deleteset/<setID>', methods=['GET', 'POST']) # type: ignore
+
+@bp.route('/admin/deleteset/<setID>', methods=['GET', 'POST'])  # type: ignore
 @has_permission("delete_set")
 def DeleteSet(setID):
-    set: Set = Set.query.filter_by(id = setID).one()
-    if not set:
+    set_obj: Set = Set.query.filter_by(id=setID).one()
+    if not set_obj:
         flash("Could Not Find Set.", "warning")
         return redirect(url_for("ItemListing.SetManagement"))
     try:
-        db.session.delete(set)
+        db.session.delete(set_obj)
         db.session.commit()
-        flash(f"Set #{setID} - {set.Name} deleted successfully.", "dark")
-        uploadLog(current_user, "Set", f"{set.Name} deleted from db.", None)
-    except:
+        flash(f"Set #{setID} - {set_obj.Name} deleted successfully.", "dark")
+        uploadLog(current_user, "Set", f"{set_obj.Name} deleted from db.", None)
+    except Exception:
         db.session.rollback()
-        flash(f"Error deleteing #{set.id} - {set.Name}")
+        flash(f"Error deleteing #{set_obj.id} - {set_obj.Name}")
     return redirect(url_for("ItemListing.SetManagement"))
+
 
 @bp.route('/admin/fixImages')
 @has_permission("view_missing_images")
 def FixImages():
     items: List[Item] = Item.query.order_by(Item.ItemOrder).all()
-    icon_dir = Path("core/_Shared/static/images/Icons" if platform == "win32" else "/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Icons")
+    icon_dir = Path(
+        "core/_Shared/static/images/Icons" if platform == "win32" else "/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Icons")
     iconFileList = [p.name for p in icon_dir.iterdir() if p.is_file()] if icon_dir.exists() else []
 
     for item in items:
@@ -434,9 +489,10 @@ def FixImages():
     db.session.commit()
     return redirect(url_for("ItemListing.MissingImages"))
 
+
 @bp.route('/admin/missingimages')
 @has_permission("view_missing_images")
 def MissingImages():
     items: List[Item] = Item.query.filter(Item.ImageType == None).order_by(Item.ItemOrder).all()
 
-    return render_template("ItemListing/admin/missingImages.html", MissingIcons = items)
+    return render_template("ItemListing/admin/missingImages.html", MissingIcons=items)
