@@ -54,7 +54,7 @@ def determineIncludedInfo(headers: dict):
             eventualReturn = str(inc).split(";")
             toRemove = []
             for ret in eventualReturn:
-                if ret not in vars(Item).keys():
+                if ret != "Tags" and ret not in vars(Item).keys():
                     toRemove.append(ret)
                     messages.append(APIErrorHandler.process(APIErrors.INVALID_COLUMN, ret))
             eventualReturn = [x for x in eventualReturn if x not in toRemove]
@@ -111,6 +111,13 @@ def _serialize_misc_item(item: MiscellaneousItem, db_inc, include_tags: bool) ->
     return item_dict
 
 
+def _serialize_item(item: Item, db_inc, include_tags: bool) -> dict:
+    item_dict = item.to_dict(db_inc)
+    if include_tags:
+        item_dict["Tags"] = [t.name for t in getattr(item, "tags", [])]
+    return item_dict
+
+
 def buildResponse(data: List[dict] | None, messages: List[str]) -> Response:
     return jsonify({
         "messages" : messages,
@@ -118,12 +125,15 @@ def buildResponse(data: List[dict] | None, messages: List[str]) -> Response:
     })
 
 
-@app.route('/api/items') # type: ignore
+@app.route('/api/items')  # type: ignore
 def ItemsAPI():
     """Get all items."""
     inc, messages = determineIncludedInfo(request.headers)
-    items = [x.to_dict(inc) for x in Item.query.order_by(Item.ItemOrder).all()]
+    include_tags, db_inc = _prepare_item_query_inc(inc)
+    query_items = Item.query.order_by(Item.ItemOrder).all()
+    items = [_serialize_item(x, db_inc, include_tags) for x in query_items]
     return buildResponse(items, messages)
+
 
 @app.route('/api/crates') # type: ignore
 def CratesAPI():
@@ -179,33 +189,38 @@ def SetsAPI():
     return jsonify(crates)
 
 
-@app.route('/api/search/itemname/<term>') # type: ignore
-def ItemNameSearchAPI(term : str):
+@app.route('/api/search/itemname/<term>')  # type: ignore
+def ItemNameSearchAPI(term: str):
     """Search for items by name."""
     inc, messages = determineIncludedInfo(request.headers)
-    items = [x.to_dict(inc) for x in Item.query.filter(Item.ItemName.ilike(f"%{term}%")).order_by(Item.ItemOrder).all()]
+    include_tags, db_inc = _prepare_item_query_inc(inc)
+    query_items = Item.query.filter(Item.ItemName.ilike(f"%{term}%")).order_by(Item.ItemOrder).all()
+    items = [_serialize_item(x, db_inc, include_tags) for x in query_items]
     if not items:
         items = None
         messages.append(APIErrors.NO_RESULTS)
-    
+
     return buildResponse(items, messages)
 
 
-@app.route('/api/search/itemid/<id>') # type: ignore
-def ItemIDSearchAPI(id : int):
-    """Search for items by name."""
+@app.route('/api/search/itemid/<id>')  # type: ignore
+def ItemIDSearchAPI(id: int):
+    """Search for items by id."""
     inc, messages = determineIncludedInfo(request.headers)
+    include_tags, db_inc = _prepare_item_query_inc(inc)
     item = Item.query.filter(Item.id == id).one_or_none()
     if isinstance(item, Item):
-        item = [item.to_dict(inc)] # type: ignore
+        item = [_serialize_item(item, db_inc, include_tags)]  # type: ignore
     return buildResponse(item, messages)
 
 
-@app.route('/api/search/tag/<tag>') # type: ignore
-def TagSearchAPI(tag : str):
-    """Search for items by name."""
+@app.route('/api/search/tag/<tag>')  # type: ignore
+def TagSearchAPI(tag: str):
+    """Search for items by tag."""
     inc, messages = determineIncludedInfo(request.headers)
-    items = [x.to_dict(inc) for x in Item.query.filter(or_(col.is_(tag) for col in TagCols)).order_by(Item.ItemOrder).all()] # type: ignore
+    include_tags, db_inc = _prepare_item_query_inc(inc)
+    query_items = Item.query.filter(or_(col.is_(tag) for col in TagCols)).order_by(Item.ItemOrder).all()  # type: ignore
+    items = [_serialize_item(x, db_inc, include_tags) for x in query_items]
     if not items:
         items = None
     return buildResponse(items, messages)
