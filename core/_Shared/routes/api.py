@@ -2,7 +2,6 @@ from flask import render_template, request, flash, jsonify, Response
 from sqlalchemy import or_, and_, func
 from core import app
 from core import config as c
-from core.Configuration.models.tag import Tag, item_tags, sync_entity_tags
 from core.ItemListing.models import Item, Crate
 from core.ItemListing.models import Set as ItemSet
 from core.MiscellaneousItemList.models import MiscellaneousItem, MiscellaneousGroup
@@ -19,7 +18,6 @@ from pathlib import Path
 from core.Configuration.decorators import api_permission_level_required
 from core.Configuration.models.logs import uploadLog
 
-
 def get_icon_directory() -> str:
     if platform == "win32":
         loc = os.path.join(app.root_path, "_Shared", "static", "images", "Icons")
@@ -27,7 +25,6 @@ def get_icon_directory() -> str:
         loc = "/home/blossomcraft/BlossomCraft/core/_Shared/static/images/Icons"
     os.makedirs(loc, exist_ok=True)
     return loc
-
 
 def get_misc_icon_directory() -> str:
     if platform == "win32":
@@ -37,20 +34,15 @@ def get_misc_icon_directory() -> str:
     os.makedirs(loc, exist_ok=True)
     return loc
 
-
-TagCols = [Item.TagPrimary, Item.TagSecondary, Item.TagTertiary, Item.TagQuaternary, Item.TagQuinary, Item.TagSenary,
-           Item.TagSeptenary]
-
-
+TagCols = [Item.TagPrimary, Item.TagSecondary, Item.TagTertiary, Item.TagQuaternary, Item.TagQuinary, Item.TagSenary, Item.TagSeptenary]
 class APIErrors():
     NO_RESULTS = (0, "No Results Found.")
     INVALID_COLUMN = (1, "[{}] is not a valid column.")
-
+    
+    
     def process(self, error: Tuple[int, str], var: str):
         toReturn = error
-        return {toReturn[0]: toReturn[1].format(var)}
-
-
+        return {toReturn[0] : toReturn[1].format(var)}
 APIErrorHandler = APIErrors()
 
 
@@ -62,44 +54,17 @@ def determineIncludedInfo(headers: dict):
             eventualReturn = str(inc).split(";")
             toRemove = []
             for ret in eventualReturn:
-                if ret != "Tags" and ret not in vars(Item).keys():
+                if ret not in vars(Item).keys():
                     toRemove.append(ret)
                     messages.append(APIErrorHandler.process(APIErrors.INVALID_COLUMN, ret))
             eventualReturn = [x for x in eventualReturn if x not in toRemove]
-        else:
-            eventualReturn = "*"
+        else: eventualReturn = "*"
         return eventualReturn, messages
     else:
         return [
-            "id",
-            "ItemName"
+        "id",
+        "ItemName"
         ], messages
-
-
-def _prepare_item_query_inc(inc):
-    """Return (include_tags, db_inc) so SQLAlchemy to_dict() never sees virtual 'Tags'."""
-    include_tags = inc == "*" or (isinstance(inc, list) and "Tags" in inc)
-    db_inc = [col for col in inc if col != "Tags"] if isinstance(inc, list) else inc
-    return include_tags, db_inc
-
-
-def _serialize_item(item: Item, db_inc, include_tags: bool) -> dict:
-    if hasattr(item, "to_dict") and callable(item.to_dict):
-        item_dict = item.to_dict(db_inc)
-    else:
-        if db_inc == "*":
-            cols = [
-                k for k, v in vars(Item).items()
-                if not k.startswith("_") and not callable(v) and k != "query"
-            ]
-        else:
-            cols = list(db_inc or ["id", "ItemName"])
-        item_dict = {col: getattr(item, col, None) for col in cols}
-
-    if include_tags:
-        item_dict["Tags"] = [t.name for t in getattr(item, "tags", [])]
-    return item_dict
-
 
 def determineMiscIncludedInfo(headers: dict):
     inc = headers.get("I-INCLUDED-INFO")
@@ -113,13 +78,12 @@ def determineMiscIncludedInfo(headers: dict):
                     toRemove.append(ret)
                     messages.append(APIErrorHandler.process(APIErrors.INVALID_COLUMN, ret))
             eventualReturn = [x for x in eventualReturn if x not in toRemove]
-        else:
-            eventualReturn = "*"
+        else: eventualReturn = "*"
         return eventualReturn, messages
     else:
         return [
-            "id",
-            "ItemName"
+        "id",
+        "ItemName"
         ], messages
 
 
@@ -149,22 +113,19 @@ def _serialize_misc_item(item: MiscellaneousItem, db_inc, include_tags: bool) ->
 
 def buildResponse(data: List[dict] | None, messages: List[str]) -> Response:
     return jsonify({
-        "messages": messages,
-        "data": data
+        "messages" : messages,
+        "data" : data
     })
 
 
-@app.route('/api/items')  # type: ignore
+@app.route('/api/items') # type: ignore
 def ItemsAPI():
     """Get all items."""
     inc, messages = determineIncludedInfo(request.headers)
-    include_tags, db_inc = _prepare_item_query_inc(inc)
-    query_items = Item.query.order_by(Item.ItemOrder).all()
-    items = [_serialize_item(x, db_inc, include_tags) for x in query_items]
+    items = [x.to_dict(inc) for x in Item.query.order_by(Item.ItemOrder).all()]
     return buildResponse(items, messages)
 
-
-@app.route('/api/crates')  # type: ignore
+@app.route('/api/crates') # type: ignore
 def CratesAPI():
     """Get all crates."""
     inc = [
@@ -203,8 +164,7 @@ def MiscGroupsAPI():
     crates = [x.to_dict(inc) for x in MiscellaneousGroup.query.order_by(MiscellaneousGroup.id).all()]
     return jsonify(crates)
 
-
-@app.route('/api/sets')  # type: ignore
+@app.route('/api/sets') # type: ignore
 def SetsAPI():
     """Get all crates."""
     inc = [
@@ -219,114 +179,93 @@ def SetsAPI():
     return jsonify(crates)
 
 
-@app.route('/api/search/itemname/<term>')  # type: ignore
-def ItemNameSearchAPI(term: str):
+@app.route('/api/search/itemname/<term>') # type: ignore
+def ItemNameSearchAPI(term : str):
     """Search for items by name."""
     inc, messages = determineIncludedInfo(request.headers)
-    include_tags, db_inc = _prepare_item_query_inc(inc)
-    query_items = Item.query.filter(Item.ItemName.ilike(f"%{term}%")).order_by(Item.ItemOrder).all()
-    items = [_serialize_item(x, db_inc, include_tags) for x in query_items] if query_items else None
+    items = [x.to_dict(inc) for x in Item.query.filter(Item.ItemName.ilike(f"%{term}%")).order_by(Item.ItemOrder).all()]
     if not items:
         items = None
         messages.append(APIErrors.NO_RESULTS)
-
+    
     return buildResponse(items, messages)
 
 
-@app.route('/api/search/itemid/<id>')  # type: ignore
-def ItemIDSearchAPI(id: int):
+@app.route('/api/search/itemid/<id>') # type: ignore
+def ItemIDSearchAPI(id : int):
     """Search for items by name."""
     inc, messages = determineIncludedInfo(request.headers)
-    include_tags, db_inc = _prepare_item_query_inc(inc)
     item = Item.query.filter(Item.id == id).one_or_none()
-    payload = [_serialize_item(item, db_inc, include_tags)] if isinstance(item, Item) else None
-    return buildResponse(payload, messages)
+    if isinstance(item, Item):
+        item = [item.to_dict(inc)] # type: ignore
+    return buildResponse(item, messages)
 
 
-@app.route('/api/search/tag/<tag>')  # type: ignore
-def TagSearchAPI(tag: str):
-    """Search for crate items by dynamic tag (with legacy column fallback)."""
+@app.route('/api/search/tag/<tag>') # type: ignore
+def TagSearchAPI(tag : str):
+    """Search for items by name."""
     inc, messages = determineIncludedInfo(request.headers)
-    include_tags, db_inc = _prepare_item_query_inc(inc)
-    items = (
-        Item.query
-        .join(item_tags, Item.id == item_tags.c.item_id)
-        .join(Tag, Tag.id == item_tags.c.tag_id)
-        .filter(func.lower(Tag.name) == tag.lower())
-        .order_by(Item.ItemOrder)
-        .all()
-    )
+    items = [x.to_dict(inc) for x in Item.query.filter(or_(col.is_(tag) for col in TagCols)).order_by(Item.ItemOrder).all()] # type: ignore
     if not items:
-        items = Item.query.filter(or_(col == tag for col in TagCols)).order_by(Item.ItemOrder).all()  # type: ignore
-
-    payload = [_serialize_item(x, db_inc, include_tags) for x in items] if items else None
-    if not payload:
-        messages.append(APIErrors.NO_RESULTS)
-    return buildResponse(payload, messages)
+        items = None
+    return buildResponse(items, messages)
 
 
-@app.route('/api/tags')  # type: ignore
+
+
+@app.route('/api/tags') # type: ignore
 def TagListAPI():
-    """Return dynamic tag names (fallback to config.validTags if table is empty)."""
-    db_tags = [t.name for t in Tag.query.order_by(func.lower(Tag.name)).all()]
-    return jsonify(db_tags if db_tags else c.validTags)
-
+    """Search for items by name."""
+    return jsonify(c.validTags)
 
 @app.route('/api/itemCount')
 def ItemCountAPI():
     return jsonify(Item.query.count())
-
 
 @app.route('/api/max')
 def MaxAPI():
     itemID = Item.query.all()[-1].id
     return jsonify(itemID)
 
-
 from datetime import datetime
-
-
-@app.route('/api/vote/set/<server>/<amount>/<lastupdated>')  # type: ignore
+@app.route('/api/vote/set/<server>/<amount>/<lastupdated>') # type: ignore 
 def setVote(server: str, amount: int, lastupdated: int):
-    obj: Votes | None = Votes.query.filter_by(ServerName=server).first()  # type: ignore
+    obj: Votes | None = Votes.query.filter_by(ServerName = server).first() # type: ignore
 
     if obj:
         obj.Amount = amount
         obj.LastUpdated = lastupdated
     else:
-        obj = Votes(ServerName=server, Amount=amount, LastUpdated=lastupdated)  # type: ignore
+        obj = Votes(ServerName = server, Amount = amount, LastUpdated = lastupdated) # type: ignore
         db.session.add(obj)
     db.session.commit()
     return jsonify(True)
 
-
-@app.route('/api/vote/get/<server>')  # type: ignore
+@app.route('/api/vote/get/<server>') # type: ignore
 def getVote(server: str):
     try:
-        obj: Votes | None = Votes.query.filter_by(ServerName=server).first()  # type: ignore
+        obj: Votes | None = Votes.query.filter_by(ServerName = server).first() # type: ignore
         if obj:
             return jsonify({
-                "Server": obj.ServerName,
-                "Amount": obj.Amount,
-                "LastUpdated": obj.LastUpdated
+                "Server" : obj.ServerName,
+                "Amount" : obj.Amount,
+                "LastUpdated" : obj.LastUpdated
             })
         else:
             return jsonify(None)
     except Exception as e:
         print(e)
 
-
-@app.route('/api/itemtracker/<code>')  # type: ignore
+@app.route('/api/itemtracker/<code>') # type: ignore
 def getItemTracker(code: str):
     try:
-        obj: Votes | None = ItemTracker.query.filter_by(Code=code).first()  # type: ignore
+        obj: Votes | None = ItemTracker.query.filter_by(Code = code).first() # type: ignore
         if obj:
             return jsonify(json.loads(obj.ItemList))
         else:
             return jsonify(None)
     except Exception as e:
         print(e)
-
 
 # =====================================================================
 # ItemDatabase Fabric Mod — In-Game Admin API Endpoints
@@ -372,21 +311,24 @@ def api_admin_add_item(authenticated_user):
         new_item.ImageType = data.get("ImageType", None)
 
         try:
-            new_item.ItemOrder = (db.session.query(func.max(MiscellaneousItem.ItemOrder)).filter_by(
-                GroupID=str(group_id)).scalar() or 0) + 1
+            new_item.ItemOrder = (db.session.query(func.max(MiscellaneousItem.ItemOrder)).filter_by(GroupID=str(group_id)).scalar() or 0) + 1
         except Exception:
             new_item.ItemOrder = 1
 
         db.session.add(new_item)
-        db.session.flush()
-        if "tags" in data and data.get("tags"):
-            sync_entity_tags(new_item, data.get("tags") or [], scope="misc")
         db.session.commit()
         log_type = "MiscItem"
 
     else:
         new_item = Item()
         new_item.CrateID = str(data.get("CrateID"))
+        new_item.TagPrimary = data.get("TagPrimary")
+        new_item.TagSecondary = data.get("TagSecondary")
+        new_item.TagTertiary = data.get("TagTertiary")
+        new_item.TagQuaternary = data.get("TagQuaternary")
+        new_item.TagQuinary = data.get("TagQuinary")
+        new_item.TagSenary = data.get("TagSenary")
+        new_item.TagSeptenary = data.get("TagSeptenary")
         new_item.WinPercentage = str(data.get("WinPercentage", "0%"))
         new_item.RarityHuman = data.get("RarityHuman", "Common")
         new_item.RarityHTML = data.get("RarityHTML", "<span>Common</span>")
@@ -398,28 +340,13 @@ def api_admin_add_item(authenticated_user):
         new_item.ItemHTML = data.get("ItemHTML", "")
         new_item.ImageType = data.get("ImageType", None)
 
-        try:
-            new_item.ItemOrder = (db.session.query(func.max(Item.ItemOrder)).filter_by(
-                CrateID=str(new_item.CrateID)).scalar() or 0) + 1
-        except Exception:
-            new_item.ItemOrder = 1
-
-        db.session.add(new_item)
-        db.session.flush()
-
-        incoming_tags = data.get("tags")
-        if not incoming_tags:
-            incoming_tags = [
-                data.get("TagPrimary"), data.get("TagSecondary"), data.get("TagTertiary"),
-                data.get("TagQuaternary"), data.get("TagQuinary"), data.get("TagSenary"),
-                data.get("TagSeptenary"),
-            ]
-        synced_tags = sync_entity_tags(new_item, incoming_tags, scope="crate")
-
-        item_tags_set = {t.name for t in synced_tags}
+        item_tags = {
+            new_item.TagPrimary, new_item.TagSecondary, new_item.TagTertiary,
+            new_item.TagQuaternary, new_item.TagQuinary, new_item.TagSenary, new_item.TagSeptenary
+        }
         tool_set = {"Pickaxe", "Axe", "Hoe", "Shovel", "Shears"}
 
-        if len(item_tags_set.intersection(tool_set)) > 0 and new_item.RawData:
+        if len(item_tags.intersection(tool_set)) > 0 and new_item.RawData:
             try:
                 item_nbt = json.loads(new_item.RawData)
                 components = item_nbt.get("components", {})
@@ -429,6 +356,12 @@ def api_admin_add_item(authenticated_user):
             except Exception:
                 pass
 
+        try:
+            new_item.ItemOrder = (db.session.query(func.max(Item.ItemOrder)).filter_by(CrateID=str(new_item.CrateID)).scalar() or 0) + 1
+        except Exception:
+            new_item.ItemOrder = 1
+
+        db.session.add(new_item)
         db.session.commit()
         log_type = "Item"
 
@@ -492,36 +425,24 @@ def api_admin_update_item(authenticated_user, item_id):
         if field in data and hasattr(item, field):
             setattr(item, field, data[field])
 
-    if is_misc:
-        if "tags" in data:
-            sync_entity_tags(item, data.get("tags") or [], scope="misc")
-    else:
-        if "tags" in data:
-            synced_tags = sync_entity_tags(item, data.get("tags") or [], scope="crate")
-        elif any(k in data for k in updatable_fields[2:9]):
-            legacy_vals = [getattr(item, col, None) for col in updatable_fields[2:9]]
-            synced_tags = sync_entity_tags(item, legacy_vals, scope="crate")
-        else:
-            synced_tags = getattr(item, "tags", [])
+    if not is_misc and item.RawData:
+        item_tags = {
+            getattr(item, "TagPrimary", None), getattr(item, "TagSecondary", None),
+            getattr(item, "TagTertiary", None), getattr(item, "TagQuaternary", None),
+            getattr(item, "TagQuinary", None), getattr(item, "TagSenary", None),
+            getattr(item, "TagSeptenary", None)
+        }
+        tool_set = {"Pickaxe", "Axe", "Hoe", "Shovel", "Shears"}
 
-        if item.RawData:
-            item_tags_set = {t.name for t in synced_tags} | {
-                getattr(item, "TagPrimary", None), getattr(item, "TagSecondary", None),
-                getattr(item, "TagTertiary", None), getattr(item, "TagQuaternary", None),
-                getattr(item, "TagQuinary", None), getattr(item, "TagSenary", None),
-                getattr(item, "TagSeptenary", None)
-            }
-            tool_set = {"Pickaxe", "Axe", "Hoe", "Shovel", "Shears"}
-
-            if len(item_tags_set.intersection(tool_set)) > 0:
-                try:
-                    item_nbt = json.loads(item.RawData)
-                    components = item_nbt.get("components", {})
-                    enchants = components.get("minecraft:enchantments", {})
-                    if "minecraft:efficiency" in enchants:
-                        item.EfficiencyLevel = enchants["minecraft:efficiency"]
-                except Exception:
-                    pass
+        if len(item_tags.intersection(tool_set)) > 0:
+            try:
+                item_nbt = json.loads(item.RawData)
+                components = item_nbt.get("components", {})
+                enchants = components.get("minecraft:enchantments", {})
+                if "minecraft:efficiency" in enchants:
+                    item.EfficiencyLevel = enchants["minecraft:efficiency"]
+            except Exception:
+                pass
 
     db.session.commit()
 
@@ -554,7 +475,6 @@ def api_admin_get_crate_items(authenticated_user, crate_id):
                 "rarity": it.RarityHuman or "Common",
                 "order": it.ItemOrder or 0,
                 "win_percentage": it.WinPercentage or "0%",
-                "tags": [t.name for t in getattr(it, "tags", [])],
                 "primary_tag": it.TagPrimary or "None",
                 "secondary_tag": it.TagSecondary or "None",
                 "tertiary_tag": it.TagTertiary or "None",
@@ -724,8 +644,7 @@ def api_admin_reorder_crate_items(authenticated_user, crate_id):
         db.session.commit()
 
         try:
-            uploadLog(authenticated_user, "Item",
-                      f"Reordered {len(item_ids)} items in Crate #{crate_id} via Fabric mod", None)
+            uploadLog(authenticated_user, "Item", f"Reordered {len(item_ids)} items in Crate #{crate_id} via Fabric mod", None)
         except Exception:
             pass
 
@@ -773,8 +692,7 @@ def api_admin_reorder_misc_group_items(authenticated_user, group_id):
         db.session.commit()
 
         try:
-            uploadLog(authenticated_user, "MiscGroup",
-                      f"Reordered {len(item_ids)} items in group '{group.GroupName}' via Fabric mod", group.id)
+            uploadLog(authenticated_user, "MiscGroup", f"Reordered {len(item_ids)} items in group '{group.GroupName}' via Fabric mod", group.id)
         except Exception:
             pass
 
@@ -787,7 +705,6 @@ def api_admin_reorder_misc_group_items(authenticated_user, group_id):
         db.session.rollback()
         app.logger.error(f"Error reordering items for misc group {group_id}: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
-
 
 @app.route('/api/v1/admin/miscgroup', methods=['POST'])
 @api_permission_level_required(90)
@@ -945,7 +862,6 @@ def api_admin_delete_miscgroup(authenticated_user, group_id):
         app.logger.error(f"Error deleting misc group {group_id}: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
-
 @app.route('/api/v1/admin/crate', methods=['POST'])
 @api_permission_level_required(90)
 def api_admin_create_crate(authenticated_user):
@@ -1009,8 +925,7 @@ def api_admin_update_crate(authenticated_user, crate_id):
     if new_tag and new_tag.lower() != (crate.URLTag or "").lower():
         existing = Crate.query.filter(func.lower(Crate.URLTag) == new_tag.lower(), Crate.id != crate_id).first()
         if existing:
-            return jsonify(
-                {"success": False, "error": f"Crate Tag '{new_tag}' is already in use by crate #{existing.id}"}), 400
+            return jsonify({"success": False, "error": f"Crate Tag '{new_tag}' is already in use by crate #{existing.id}"}), 400
 
     try:
         old_data = crate.to_dict(["*"])
@@ -1171,8 +1086,7 @@ def api_admin_update_set(authenticated_user, set_id):
         for key in old_data.keys():
             if old_data.get(key) != new_data.get(key):
                 try:
-                    uploadLog(authenticated_user, "Set",
-                              f"{set_entry.Name} | {key} | '{old_data[key]}'-->'{new_data[key]}'.", set_entry.id)
+                    uploadLog(authenticated_user, "Set", f"{set_entry.Name} | {key} | '{old_data[key]}'-->'{new_data[key]}'.", set_entry.id)
                 except Exception:
                     pass
 
