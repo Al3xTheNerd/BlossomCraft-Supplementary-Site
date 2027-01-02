@@ -28,7 +28,7 @@ class MiscellaneousItem(db.Model):
         return retItem
 
 
-def icon_based_image(self) -> str:
+    def icon_based_image(self) -> str:
         return f"""<img class="w-100" src="{url_for('static', filename = f"images/Misc_Icons/{self.id}.{self.ImageType}")}" data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="bottom" data-bs-title="<div class='give-preview-text-outer marker'><div class='give-preview-text w-100'><div class='give-preview-text-inner text-start'>{self.ItemHTML.replace('"', '&quot;')}</div></div></div>">"""
         
         
